@@ -31,6 +31,7 @@ type Delivery struct {
 	TelegramMessageID *int64
 	Failed            bool
 	ReplyTo           *int64
+	RunID             pgtype.UUID
 }
 
 type Dialog struct {
@@ -70,4 +71,9 @@ type Message struct {
 	Excluded          bool
 	Clarification     []byte
 	ReplyContext      []byte
+}
+
+type RetiredGroup struct {
+	BotID  int64
+	ChatID int64
 }

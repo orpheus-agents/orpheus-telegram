@@ -75,7 +75,17 @@ func (in *Inbox) Accept(ctx context.Context, page []telego.Update, next telegram
 		if err := q.EnsureBot(ctx, in.botID); err != nil {
 			return err
 		}
-		cursor, err := q.LockCursor(ctx, in.botID)
+		var chats []int64
+		for i := range page {
+			m := page[i].Message
+			if m == nil {
+				m = page[i].EditedMessage
+			}
+			if m != nil && m.Chat.ID < 0 {
+				chats = append(chats, m.Chat.ID)
+			}
+		}
+		cursor, err := q.LockCursor(ctx, db.LockCursorParams{BotID: in.botID, PageChats: chats})
 		if err != nil {
 			return err
 		}
@@ -112,7 +122,11 @@ func (in *Inbox) Accept(ctx context.Context, page []telego.Update, next telegram
 			}
 			m := u.Message
 			if oldID, newID, ok := migration(m); ok {
-				if _, seen := moved[oldID]; seen {
+				count, err := q.RetireGroup(ctx, db.RetireGroupParams{BotID: in.botID, ChatID: oldID})
+				if err != nil {
+					return err
+				}
+				if count == 0 {
 					continue
 				}
 				if err := in.resetGroup(ctx, q, oldID, now, stops); err != nil {
@@ -128,7 +142,7 @@ func (in *Inbox) Accept(ctx context.Context, page []telego.Update, next telegram
 				continue
 			}
 			edit := u.EditedMessage != nil
-			if _, retired := moved[m.Chat.ID]; retired {
+			if _, retired := moved[m.Chat.ID]; retired || slices.Contains(cursor.Retired, m.Chat.ID) {
 				continue
 			}
 			d := in.router.Decide(m, edit)

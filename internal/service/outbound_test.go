@@ -106,7 +106,7 @@ func TestSeparateSendSlots(t *testing.T) {
 	ctx := t.Context()
 	q := db.New(w.pool)
 	stage := func(row db.Dialog, text string) {
-		if err := delivery.Stage(ctx, q, row, "message", uuid.New(), text, false, 0); err != nil {
+		if err := delivery.Stage(ctx, q, row, delivery.Source{Kind: "message", ID: uuid.New()}, text, false, 0); err != nil {
 			t.Fatal(err)
 		}
 	}

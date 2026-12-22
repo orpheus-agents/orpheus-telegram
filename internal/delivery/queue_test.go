@@ -53,7 +53,7 @@ func TestDelivery(t *testing.T) {
 	}
 	stage := func(id uuid.UUID, text string, final bool) {
 		t.Helper()
-		if err := Stage(ctx, q, d, "message", id, text, final, 55); err != nil {
+		if err := Stage(ctx, q, d, Source{Kind: "message", ID: id}, text, final, 55); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -99,7 +99,7 @@ func (q *Queries) DiscardStaleProgress(ctx context.Context) error {
 }
 
 const dueParts = `-- name: DueParts :many
-SELECT p.bot_id, p.dialog_id, p.generation, p.kind, p.source_id, p.part, p.body, p.rich, p.is_final, p.attempts, p.retry_at, p.telegram_message_id, p.failed, p.reply_to FROM deliveries p
+SELECT p.bot_id, p.dialog_id, p.generation, p.kind, p.source_id, p.part, p.body, p.rich, p.is_final, p.attempts, p.retry_at, p.telegram_message_id, p.failed, p.reply_to, p.run_id FROM deliveries p
 JOIN dialogs d ON d.id = p.dialog_id AND d.generation = p.generation
 WHERE p.retry_at <= now() ORDER BY p.retry_at LIMIT $1
 `
@@ -128,6 +128,7 @@ func (q *Queries) DueParts(ctx context.Context, limit int32) ([]Delivery, error)
 			&i.TelegramMessageID,
 			&i.Failed,
 			&i.ReplyTo,
+			&i.RunID,
 		); err != nil {
 			return nil, err
 		}
@@ -170,7 +171,7 @@ func (q *Queries) FinishPart(ctx context.Context, arg FinishPartParams) error {
 }
 
 const lockPart = `-- name: LockPart :one
-SELECT bot_id, dialog_id, generation, kind, source_id, part, body, rich, is_final, attempts, retry_at, telegram_message_id, failed, reply_to FROM deliveries WHERE bot_id = $1 AND kind = $2 AND source_id = $3 AND part = $4 FOR UPDATE
+SELECT bot_id, dialog_id, generation, kind, source_id, part, body, rich, is_final, attempts, retry_at, telegram_message_id, failed, reply_to, run_id FROM deliveries WHERE bot_id = $1 AND kind = $2 AND source_id = $3 AND part = $4 FOR UPDATE
 `
 
 type LockPartParams struct {
@@ -203,13 +204,14 @@ func (q *Queries) LockPart(ctx context.Context, arg LockPartParams) (Delivery, e
 		&i.TelegramMessageID,
 		&i.Failed,
 		&i.ReplyTo,
+		&i.RunID,
 	)
 	return i, err
 }
 
 const stagePart = `-- name: StagePart :execrows
-INSERT INTO deliveries (bot_id, dialog_id, generation, kind, source_id, part, body, rich, is_final, retry_at, reply_to)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) ON CONFLICT DO NOTHING
+INSERT INTO deliveries (bot_id, dialog_id, generation, kind, source_id, part, body, rich, is_final, retry_at, reply_to, run_id)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) ON CONFLICT DO NOTHING
 `
 
 type StagePartParams struct {
@@ -224,6 +226,7 @@ type StagePartParams struct {
 	IsFinal    bool
 	RetryAt    *time.Time
 	ReplyTo    *int64
+	RunID      pgtype.UUID
 }
 
 func (q *Queries) StagePart(ctx context.Context, arg StagePartParams) (int64, error) {
@@ -239,6 +242,7 @@ func (q *Queries) StagePart(ctx context.Context, arg StagePartParams) (int64, er
 		arg.IsFinal,
 		arg.RetryAt,
 		arg.ReplyTo,
+		arg.RunID,
 	)
 	if err != nil {
 		return 0, err

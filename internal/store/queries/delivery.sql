@@ -1,6 +1,6 @@
 -- name: StagePart :execrows
-INSERT INTO deliveries (bot_id, dialog_id, generation, kind, source_id, part, body, rich, is_final, retry_at, reply_to)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) ON CONFLICT DO NOTHING;
+INSERT INTO deliveries (bot_id, dialog_id, generation, kind, source_id, part, body, rich, is_final, retry_at, reply_to, run_id)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) ON CONFLICT DO NOTHING;
 
 -- name: DueParts :many
 SELECT p.* FROM deliveries p

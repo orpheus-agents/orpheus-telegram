@@ -132,30 +132,36 @@ func (r *Router) Decide(m *telego.Message, edited bool) Decision {
 	content := parseContent(text, entities, r.bot, t.names)
 	if content.command != "" && m.ForwardOrigin == nil {
 		if edited || d.Sender.IsBot || d.Sender.OnBehalfOfChat || d.Sender.ID <= 0 {
-			return Decision{Reason: "command_sender"}
+			d.Reason = "command_sender"
+			return d
 		}
 		cmd, target, addressed := strings.Cut(content.command, "@")
 		if addressed && !strings.EqualFold(target, r.bot.Username) {
-			return Decision{Reason: "other_bot"}
+			d.Reason = "other_bot"
+			return d
 		}
 		switch cmd {
 		case "/id":
 		case "/help", "/status", "/stop", "/new":
 			if !allowed {
-				return Decision{Reason: "command_denied"}
+				d.Reason = "command_denied"
+				return d
 			}
 		default:
-			return Decision{Reason: "unknown_command"}
+			d.Reason = "unknown_command"
+			return d
 		}
 		d.Action, d.Command = Command, cmd
 		d.Reason = "command"
 		return d
 	}
 	if workflow == "" {
-		return Decision{Reason: "no_route_or_bot_denied"}
+		d.Reason = "no_route_or_bot_denied"
+		return d
 	}
 	if m.Animation != nil || m.Sticker != nil || m.VideoNote != nil {
-		return Decision{Reason: "unsupported_content"}
+		d.Reason = "unsupported_content"
+		return d
 	}
 	addressed := m.Chat.Type == telego.ChatTypePrivate || content.mention || content.named || !content.other && replyToBot(m, r.bot.ID)
 	if m.Voice != nil {
@@ -164,10 +170,12 @@ func (r *Router) Decide(m *telego.Message, edited bool) Decision {
 			d.Action = UnsupportedVoice
 			return d
 		}
-		return Decision{Reason: "voice"}
+		d.Reason = "voice"
+		return d
 	}
 	if m.Text == "" && len(m.Photo) == 0 && m.Document == nil && m.Audio == nil && m.Video == nil {
-		return Decision{Reason: "unsupported_content"}
+		d.Reason = "unsupported_content"
+		return d
 	}
 	d.Quote = r.quote(m.ReplyToMessage, d.Topic)
 	d.Action = Collect

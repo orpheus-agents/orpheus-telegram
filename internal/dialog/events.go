@@ -70,7 +70,7 @@ func (s *State) Apply(ctx context.Context, q *db.Queries, p Policy, c *localize.
 				if !final {
 					id = uuid.NewSHA1(m.ID, []byte("telegram-progress"))
 				}
-				if err := delivery.Stage(ctx, q, s.Dialog, "message", id, strings.ReplaceAll(m.Text, "\x00", "�"), final, s.Session.Anchor); err != nil {
+				if err := delivery.Stage(ctx, q, s.Dialog, delivery.Source{Kind: "message", ID: id, RunID: m.RunID}, strings.ReplaceAll(m.Text, "\x00", "�"), final, s.Session.Anchor); err != nil {
 					return err
 				}
 				s.Session.Answered = s.Session.Answered || final
@@ -100,7 +100,7 @@ func (s *State) runEvent(ctx context.Context, q *db.Queries, c *localize.Catalog
 		return err
 	}
 	if r.FinalMessage != nil && strings.TrimSpace(r.FinalMessage.Text) != "" && !s.Session.Answered {
-		if err := delivery.Stage(ctx, q, s.Dialog, "message", r.FinalMessage.ID, strings.ReplaceAll(r.FinalMessage.Text, "\x00", "�"), true, s.Session.Anchor); err != nil {
+		if err := delivery.Stage(ctx, q, s.Dialog, delivery.Source{Kind: "message", ID: r.FinalMessage.ID, RunID: r.ID}, strings.ReplaceAll(r.FinalMessage.Text, "\x00", "�"), true, s.Session.Anchor); err != nil {
 			return err
 		}
 		s.Session.Answered = true
@@ -116,7 +116,7 @@ func (s *State) runEvent(ctx context.Context, q *db.Queries, c *localize.Catalog
 	case r.Status == api.RunStatusFailed && !s.Session.Answered:
 		key = localize.RunFailed
 	}
-	if err := s.notice(ctx, q, c, key, "run_status", r.ID); err != nil {
+	if err := s.notice(ctx, q, c, key, "run_status", r.ID, r.ID); err != nil {
 		return err
 	}
 	pending, err := s.pending(ctx, q)
@@ -148,7 +148,7 @@ func (s *State) runEvent(ctx context.Context, q *db.Queries, c *localize.Catalog
 			if err != nil {
 				return err
 			}
-			if err := s.notice(ctx, q, c, localize.Undelivered, "rejection", id); err != nil {
+			if err := s.notice(ctx, q, c, localize.Undelivered, "rejection", id, r.ID); err != nil {
 				return err
 			}
 		}
@@ -178,7 +178,7 @@ func (s *State) deliveryEvent(ctx context.Context, q *db.Queries, c *localize.Ca
 		}
 		if f.Completed && f.Delivery == "rejected" {
 			if !f.CanTransfer(conversation.Run{ID: f.RunID, Status: "completed"}) {
-				if err := s.notice(ctx, q, c, localize.Undelivered, "rejection", m.ID); err != nil {
+				if err := s.notice(ctx, q, c, localize.Undelivered, "rejection", m.ID, m.RunID); err != nil {
 					return err
 				}
 				return s.track(ctx, q, f.From, nil)

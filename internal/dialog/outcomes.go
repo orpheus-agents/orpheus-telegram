@@ -25,7 +25,7 @@ type followUp struct {
 	Batch conversation.Batch
 }
 
-func (s State) notice(ctx context.Context, q *db.Queries, c *localize.Catalog, key localize.Key, kind string, id uuid.UUID) error {
+func (s State) notice(ctx context.Context, q *db.Queries, c *localize.Catalog, key localize.Key, kind string, id, runID uuid.UUID) error {
 	if key == "" {
 		return nil
 	}
@@ -33,7 +33,7 @@ func (s State) notice(ctx context.Context, q *db.Queries, c *localize.Catalog, k
 	if err != nil {
 		return err
 	}
-	return delivery.Stage(ctx, q, s.Dialog, kind, id, text, false, 0)
+	return delivery.Stage(ctx, q, s.Dialog, delivery.Source{Kind: kind, ID: id, RunID: runID}, text, false, 0)
 }
 
 // Rejected applies a remote refusal only to its own submission.
@@ -53,7 +53,11 @@ func (s *State) reject(ctx context.Context, q *db.Queries, c *localize.Catalog, 
 	if err := s.clearTransfer(ctx, q, b); err != nil {
 		return err
 	}
-	if err := s.notice(ctx, q, c, key, "rejection", id); err != nil {
+	var runID uuid.UUID
+	if s.Submit != nil {
+		runID = s.Submit.Operation.RunID
+	}
+	if err := s.notice(ctx, q, c, key, "rejection", id, runID); err != nil {
 		return err
 	}
 	s.ProcessedThrough = max(s.ProcessedThrough, b.Through)

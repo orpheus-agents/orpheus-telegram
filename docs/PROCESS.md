@@ -34,3 +34,10 @@ and restart. Either migration event resets all dialogs under the old ID,
 withdraws pending work and requests cancellation of active runs. The new
 group inherits no access, history or replies. No webhook or extra poller
 is required.
+
+Routing decisions after route lookup, accepted runs and sends include
+`bot_id`, `chat_id`, normalized `topic_id` and `workflow`. Match an incoming
+`message_id` to the accepted trigger. Join accepted and finished runs and
+their queued sends by `run_id`, even when a later run has started. A send's
+`source_id` identifies the outbox item. Its `message_id` is the Telegram
+receipt. Pre-upgrade rows and local notices without a run omit `run_id`.
