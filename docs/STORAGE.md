@@ -32,3 +32,24 @@ Lock the dialog in the same transaction that changes its messages or
 cursor. The caller supplies the last frozen position for edits and a safe
 upper bound for trimming. Trim at most 256 rows at a time. Physical row
 addresses stay within a single SQL statement.
+
+## Query plans
+
+Use `EXPLAIN (ANALYZE, BUFFERS)` on a disposable database after `ANALYZE`.
+Check empty and busy queues, a long discussion with no requests, and an
+album lookup with no match. Run writes in a transaction and roll it back.
+
+The due queues use `dialogs_due` and `deliveries_due`. Recent history
+uses the message primary key in reverse order. Three partial indexes
+cover sparse lookups in a long dialog.
+
+| Index | Lookup |
+| --- | --- |
+| `messages_triggers` | First pending requests in sequence order |
+| `messages_pending` | Clarifications awaiting a delivery decision |
+| `messages_albums` | Last allocated part of an album, including excluded parts |
+
+On PostgreSQL 16 with 100,000 dialogs and 1,010,000 messages, each
+unsuccessful lookup in a 10,010-message dialog filtered out all 10,010
+rows before the second migration. With the partial indexes, each plan
+filtered out zero rows. The planner can choose other scans for small tables.

@@ -52,6 +52,15 @@ func TestSchema(t *testing.T) {
 	exec(delivery+"9)", true)
 	exec(delivery+"10)", false)
 	exec("UPDATE deliveries SET failed=true,retry_at=now()", false)
+	indexes := []string{"messages_triggers", "messages_pending", "messages_albums"}
+	for _, idx := range indexes {
+		exec("SELECT '"+idx+"'::regclass", true)
+	}
+	migrate("down")
+	for _, idx := range indexes {
+		exec("SELECT '"+idx+"'::regclass", false)
+	}
+	exec("SELECT 1 FROM messages", true)
 	for _, command := range []string{"down", "up"} {
 		migrate(command)
 		for _, table := range []string{"bots", "dialogs", "messages", "deliveries"} {
