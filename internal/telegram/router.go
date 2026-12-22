@@ -1,0 +1,239 @@
+// Package telegram interprets Telegram Bot API messages.
+package telegram
+
+import (
+	"fmt"
+	"regexp"
+	"regexp/syntax"
+	"slices"
+	"strings"
+	"unicode"
+	"unicode/utf16"
+
+	"github.com/mymmrac/telego"
+	"github.com/orpheus-agents/orpheus-telegram/internal/config"
+)
+
+type Action int
+
+const (
+	Ignore Action = iota
+	Collect
+	Invoke
+	Command
+	UnsupportedVoice
+)
+
+type Decision struct {
+	Action   Action
+	Topic    config.Topic
+	Sender   config.Sender
+	Workflow string
+	Command  string
+	Tags     []string
+}
+
+type Router struct {
+	bot      telego.User
+	routes   *config.Routes
+	triggers map[string]trigger
+}
+
+type trigger struct {
+	every bool
+	names []*regexp.Regexp
+}
+
+// NewRouter compiles all name patterns once per configuration.
+func NewRouter(bot telego.User, workflows []config.Workflow) (*Router, error) {
+	routes, err := config.NewRoutes(bot.ID, workflows)
+	if err != nil {
+		return nil, err
+	}
+	r := &Router{bot: bot, routes: routes, triggers: make(map[string]trigger)}
+	for _, w := range workflows {
+		pattern, err := namePattern(w)
+		if err != nil {
+			return nil, fmt.Errorf("workflow %q: invalid trigger pattern: %w", w.ID, err)
+		}
+		r.triggers[w.ID] = trigger{every: !w.StartOnMention, names: pattern}
+	}
+	return r, nil
+}
+
+func namePattern(w config.Workflow) ([]*regexp.Regexp, error) {
+	var parts []string
+	for _, name := range w.TriggerNames {
+		parts = append(parts, "(?i:"+regexp.QuoteMeta(name)+")")
+	}
+	if w.TriggerNameRegex != "" {
+		expr, err := syntax.Parse(w.TriggerNameRegex, syntax.Perl|syntax.FoldCase)
+		if err != nil {
+			return nil, err
+		}
+		parts = append(parts, expr.String())
+	}
+	// Check each candidate separately. A longer name may overlap code while
+	// a shorter name still ends at a valid boundary on the original line.
+	var patterns []*regexp.Regexp
+	for _, part := range parts {
+		re, err := regexp.Compile(`^(` + part + `)(?:[\s\p{Z},:!?…]|\.+[\s\p{Z}]|\.*$)`)
+		if err != nil {
+			return nil, err
+		}
+		patterns = append(patterns, re)
+	}
+	return patterns, nil
+}
+
+func replyToBot(m *telego.Message, botID int64) bool {
+	if reply := m.ReplyToMessage; reply != nil && reply.From != nil && reply.From.ID == botID && reply.ForumTopicCreated == nil {
+		return true
+	}
+	external := m.ExternalReply
+	if external == nil || external.Chat == nil || external.Chat.ID != m.Chat.ID {
+		return false
+	}
+	origin, ok := external.Origin.(*telego.MessageOriginUser)
+	return ok && origin != nil && origin.SenderUser.ID == botID
+}
+
+// Decide classifies a new message or a known, still editable message.
+// Callers retain the original content only for Collect and Invoke.
+func (r *Router) Decide(m *telego.Message, edited bool) Decision {
+	if m.MessageID <= 0 || m.From != nil && m.From.ID == r.bot.ID {
+		return Decision{}
+	}
+	switch m.Chat.Type {
+	case telego.ChatTypePrivate, telego.ChatTypeGroup, telego.ChatTypeSupergroup:
+	default:
+		return Decision{}
+	}
+	d := Decision{Topic: config.Topic{ChatID: m.Chat.ID}}
+	if m.IsTopicMessage {
+		if m.MessageThreadID <= 0 {
+			return Decision{}
+		}
+		d.Topic.TopicID = int64(m.MessageThreadID)
+	} else if m.Chat.Type == telego.ChatTypeSupergroup && m.Chat.IsForum {
+		// General has ID 1 even when the update omits is_topic_message.
+		d.Topic.TopicID = 1
+	}
+	if m.From != nil {
+		d.Sender = config.Sender{ID: m.From.ID, IsBot: m.From.IsBot}
+	}
+	if m.SenderChat != nil {
+		d.Sender = config.Sender{OnBehalfOfChat: true}
+	}
+	workflow, allowed := r.routes.Resolve(m.Chat.Type, d.Topic, d.Sender)
+	d.Workflow = workflow
+	text, entities := m.Text, m.Entities
+	if text == "" {
+		text, entities = m.Caption, m.CaptionEntities
+	}
+	t := r.triggers[workflow]
+	content := parseContent(text, entities, r.bot.Username, t.names)
+	if content.command != "" && m.ForwardOrigin == nil {
+		if edited {
+			return Decision{}
+		}
+		cmd, target, addressed := strings.Cut(content.command, "@")
+		if addressed && !strings.EqualFold(target, r.bot.Username) {
+			return Decision{}
+		}
+		switch cmd {
+		case "/id":
+			if d.Sender.IsBot {
+				return Decision{}
+			}
+		case "/help", "/status", "/stop", "/new":
+			if !allowed {
+				return Decision{}
+			}
+		default:
+			return Decision{}
+		}
+		d.Action, d.Command = Command, cmd
+		return d
+	}
+	if workflow == "" || m.Animation != nil || m.Sticker != nil || m.VideoNote != nil {
+		return Decision{}
+	}
+	addressed := m.Chat.Type == telego.ChatTypePrivate || content.mention || content.named || replyToBot(m, r.bot.ID)
+	if m.Voice != nil {
+		if !edited && allowed && addressed {
+			d.Action = UnsupportedVoice
+			return d
+		}
+		return Decision{}
+	}
+	if m.Text == "" && len(m.Photo) == 0 && m.Document == nil && m.Audio == nil && m.Video == nil {
+		return Decision{}
+	}
+	d.Action = Collect
+	if allowed && (addressed || t.every) {
+		d.Action, d.Tags = Invoke, content.tags
+	}
+	return d
+}
+
+type content struct {
+	command string
+	named   bool
+	mention bool
+	tags    []string
+}
+
+// Offsets count UTF-16 code units. Mask quoted and code spans before
+// interpreting entities, independently of their order in the update.
+func parseContent(text string, entities []telego.MessageEntity, username string, names []*regexp.Regexp) content {
+	units := utf16.Encode([]rune(text))
+	blocked := make([]bool, len(units))
+	for _, e := range entities {
+		if e.Offset < 0 || e.Length <= 0 || e.Offset > len(units)-e.Length {
+			return content{}
+		}
+		switch e.Type {
+		case telego.EntityTypeCode, telego.EntityTypePre, telego.EntityTypeBlockquote, telego.EntityTypeExpandableBlockquote:
+			for i := e.Offset; i < e.Offset+e.Length; i++ {
+				blocked[i] = true
+			}
+		}
+	}
+	var c content
+	for _, e := range entities {
+		end := e.Offset + e.Length
+		if slices.Contains(blocked[e.Offset:end], true) {
+			continue
+		}
+		value := string(utf16.Decode(units[e.Offset:end]))
+		switch e.Type {
+		case telego.EntityTypeMention:
+			if username != "" && strings.EqualFold(value, "@"+username) {
+				c.mention = true
+			}
+		case telego.EntityTypeBotCommand:
+			if e.Offset == 0 {
+				c.command = value
+			}
+		case telego.EntityTypeHashtag:
+			c.tags = append(c.tags, strings.TrimPrefix(value, "#"))
+		}
+	}
+	if len(names) > 0 {
+		line, _, _ := strings.Cut(text, "\n")
+		opening := strings.TrimLeftFunc(line, unicode.IsSpace)
+		for _, name := range names {
+			if match := name.FindStringSubmatchIndex(opening); match != nil && match[3] > 0 {
+				start := len(line) - len(opening)
+				first := len(utf16.Encode([]rune(line[:start])))
+				last := first + len(utf16.Encode([]rune(opening[:match[3]])))
+				if !slices.Contains(blocked[first:last], true) {
+					c.named = true
+					break
+				}
+			}
+		}
+	}
+	return c
+}
