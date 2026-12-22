@@ -1,9 +1,12 @@
-# Connector language
+# Connector message catalogs
 
-Set `TELEGRAM_LANGUAGE` once for the process. Omit it for English (`en`)
-or set it to `ru` for Russian. An empty value or any other language
-fails validation.
+`internal/localize.Load` reads `TELEGRAM_LANGUAGE` once when it creates
+a catalog. It defaults to English (`en`) if the variable is absent.
+Set it to `ru` for Russian. An empty or unsupported value returns an error.
 
-The setting covers command replies, notices and errors for every bot,
-including `/id` outside a workflow. It does not change the language of
-user messages, agent comments or final answers.
+Use the same catalog for all bots, including replies to `/id` outside
+a workflow. Only render connector messages through this catalog. Pass
+user messages, agent comments and final answers through unchanged.
+
+The renderer can be tested with `go test ./internal/localize`. The
+connector does not yet load it at startup.
