@@ -10,9 +10,12 @@ import (
 )
 
 const albumTail = `-- name: AlbumTail :one
-SELECT seq, part FROM messages WHERE dialog_id = $1 AND seq > $3
- AND media_group_id = $2
-ORDER BY seq DESC, part DESC LIMIT 1
+SELECT m.seq, m.part, NOT EXISTS (
+    SELECT 1 FROM messages v WHERE v.dialog_id = m.dialog_id AND v.seq = m.seq AND NOT v.excluded
+) AS withdrawn
+FROM messages m WHERE m.dialog_id = $1 AND m.seq > $3
+ AND m.media_group_id = $2
+ORDER BY m.seq DESC, m.part DESC LIMIT 1
 `
 
 type AlbumTailParams struct {
@@ -22,13 +25,14 @@ type AlbumTailParams struct {
 }
 
 type AlbumTailRow struct {
-	Seq  int64
-	Part int
+	Seq       int64
+	Part      int
+	Withdrawn bool
 }
 
 func (q *Queries) AlbumTail(ctx context.Context, arg AlbumTailParams) (AlbumTailRow, error) {
 	row := q.db.QueryRow(ctx, albumTail, arg.DialogID, arg.MediaGroupID, arg.FrozenThrough)
 	var i AlbumTailRow
-	err := row.Scan(&i.Seq, &i.Part)
+	err := row.Scan(&i.Seq, &i.Part, &i.Withdrawn)
 	return i, err
 }
