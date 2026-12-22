@@ -1,0 +1,102 @@
+package dialog
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/mymmrac/telego"
+	"github.com/orpheus-agents/orpheus-telegram/internal/config"
+	"github.com/orpheus-agents/orpheus-telegram/internal/localize"
+	"github.com/orpheus-agents/orpheus-telegram/internal/store/db"
+	"github.com/orpheus-agents/orpheus-telegram/internal/telegram"
+)
+
+func TestPageTransaction(t *testing.T) {
+	pool := database(t)
+	ctx := t.Context()
+	t.Setenv("TELEGRAM_LANGUAGE", "en")
+	catalog, err := localize.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := config.Workflow{ID: "ops", AllowedChatIDs: []int64{-1}, AllowedUserIDs: []int64{7}, InitialContextTokens: 1000}
+	bot := telego.User{ID: 99, IsBot: true, Username: "OpsBot"}
+	inbox, err := NewInbox(pool, bot, []config.Workflow{w}, catalog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	chat := telego.Chat{ID: -1, Type: telego.ChatTypeSupergroup, IsForum: true}
+	msg := func(id int, who int64, topic int, body string) *telego.Message {
+		m := &telego.Message{MessageID: id, From: &telego.User{ID: who}, Chat: chat, MessageThreadID: topic, IsTopicMessage: true, Text: body, Date: 100}
+		if strings.HasPrefix(body, "/") {
+			m.Entities = []telego.MessageEntity{{Type: telego.EntityTypeBotCommand, Length: len(body)}}
+		}
+		return m
+	}
+	id := msg(1, 111, 42, "/id")
+	id.Chat.ID = -11
+	page := []telego.Update{{UpdateID: 1, Message: id}, {UpdateID: 2, Message: msg(2, 8, 2, "passive")}, {UpdateID: 3, Message: msg(3, 7, 2, "request")}, {UpdateID: 4, Message: msg(4, 7, 3, "other")}}
+	cursor := telegram.Cursor{Offset: 5, LastUpdate: time.Now().UTC().Truncate(time.Microsecond)}
+	if _, err := pool.Exec(ctx, "ALTER TABLE bots ADD CONSTRAINT force_rollback CHECK (next_offset IS NULL)"); err != nil {
+		t.Fatal(err)
+	}
+	if replies, err := inbox.Accept(ctx, page, cursor); err == nil || len(replies) > 0 {
+		t.Fatal(replies, err)
+	}
+	if got, err := inbox.Cursor(ctx); err != nil || got.Offset != 0 {
+		t.Fatal(got, err)
+	}
+	if _, err := pool.Exec(ctx, "ALTER TABLE bots DROP CONSTRAINT force_rollback"); err != nil {
+		t.Fatal(err)
+	}
+	replies, err := inbox.Accept(ctx, page, cursor)
+	if err != nil || len(replies) != 1 || replies[0].Topic.ChatID != -11 || !strings.Contains(replies[0].Text, "111") {
+		t.Fatal(replies, err)
+	}
+	inbox, err = NewInbox(pool, bot, []config.Workflow{w}, catalog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := inbox.Cursor(ctx); err != nil || got.Offset != cursor.Offset || !got.LastUpdate.Equal(cursor.LastUpdate) {
+		t.Fatal(got, err)
+	}
+	check := func(dialogs, messages, triggers int) {
+		t.Helper()
+		var d, m, n int
+		if err := pool.QueryRow(ctx, "SELECT (SELECT count(*) FROM dialogs),count(*),count(*) FILTER(WHERE is_trigger) FROM messages").Scan(&d, &m, &n); err != nil || d != dialogs || m != messages || n != triggers {
+			t.Fatal(d, m, n, err)
+		}
+	}
+	check(2, 3, 2)
+	if replies, err := inbox.Accept(ctx, page, cursor); err != nil || len(replies) != 0 {
+		t.Fatal("replayed commands", replies, err)
+	}
+	check(2, 3, 2)
+	next := func(u telego.Update) {
+		t.Helper()
+		u.UpdateID = int(cursor.Offset)
+		cursor.Offset++
+		if _, err := inbox.Accept(ctx, []telego.Update{u}, cursor); err != nil {
+			t.Fatal(err)
+		}
+	}
+	next(telego.Update{EditedMessage: msg(3, 7, 2, "edited\x00")})
+	q := db.New(pool)
+	row, err := q.LockDialog(ctx, db.LockDialogParams{BotID: 99, ChatID: -1, TopicID: 2, Workflow: "ops"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := q.MessageByTelegramID(ctx, db.MessageByTelegramIDParams{DialogID: row.ID, TelegramMessageID: 3})
+	if err != nil || m.Body != "edited�" {
+		t.Fatal(m, err)
+	}
+	next(telego.Update{Message: msg(5, 8, 2, "/new")})
+	check(2, 3, 2)
+	next(telego.Update{Message: msg(6, 7, 2, "/new")})
+	check(2, 1, 1)
+	next(telego.Update{MyChatMember: &telego.ChatMemberUpdated{Chat: chat, NewChatMember: &telego.ChatMemberRestricted{IsMember: true}}})
+	check(2, 1, 1)
+	next(telego.Update{MyChatMember: &telego.ChatMemberUpdated{Chat: chat, NewChatMember: &telego.ChatMemberBanned{}}})
+	check(2, 0, 0)
+}
