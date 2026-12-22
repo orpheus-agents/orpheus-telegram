@@ -68,6 +68,21 @@ func (q *Queries) AttemptPart(ctx context.Context, arg AttemptPartParams) error 
 	return err
 }
 
+const discardProgress = `-- name: DiscardProgress :exec
+DELETE FROM deliveries WHERE dialog_id = $1 AND generation = $2
+ AND kind = 'message' AND NOT is_final AND telegram_message_id IS NULL AND NOT failed
+`
+
+type DiscardProgressParams struct {
+	DialogID   int64
+	Generation int64
+}
+
+func (q *Queries) DiscardProgress(ctx context.Context, arg DiscardProgressParams) error {
+	_, err := q.db.Exec(ctx, discardProgress, arg.DialogID, arg.Generation)
+	return err
+}
+
 const dueParts = `-- name: DueParts :many
 SELECT p.bot_id, p.dialog_id, p.generation, p.kind, p.source_id, p.part, p.body, p.rich, p.is_final, p.attempts, p.retry_at, p.telegram_message_id, p.failed FROM deliveries p
 JOIN dialogs d ON d.id = p.dialog_id AND d.generation = p.generation

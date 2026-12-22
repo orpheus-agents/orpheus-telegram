@@ -43,13 +43,13 @@ func (f *fakeBot) Typing(context.Context, config.Topic) error {
 	}
 	return nil
 }
-func (f *fakeBot) Send(ctx context.Context, t config.Topic, body string, rich bool) (int64, error) {
+func (f *fakeBot) Send(ctx context.Context, t config.Topic, body string, opts telegram.SendOptions) (int64, error) {
 	select {
 	case <-ctx.Done():
 		return 0, ctx.Err()
-	case f.sent <- fmt.Sprintf("%d:%t:%s", t.ChatID, rich, body):
+	case f.sent <- fmt.Sprintf("%d:%t:%s", t.ChatID, opts.Rich, body):
 	}
-	if rich {
+	if opts.Rich {
 		return 13, nil
 	}
 	return 12, nil
@@ -88,6 +88,7 @@ func TestPollToAnswer(t *testing.T) {
 	}
 	sid, rid := uuid.New(), uuid.New()
 	started := make(chan struct{}, 1)
+	progress := make(chan struct{})
 	var submissions atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/v1/sessions" {
@@ -114,6 +115,14 @@ func TestPollToAnswer(t *testing.T) {
 		// OpenCode can turn a comment into an answer under the same ID.
 		messageID := uuid.New()
 		for i, kind := range []string{"progress", "answer"} {
+			if i == 1 {
+				w.(http.Flusher).Flush()
+				select {
+				case <-progress:
+				case <-ctx.Done():
+					return
+				}
+			}
 			_, _ = fmt.Fprintf(w, "id: %d\ndata: "+`{"session_id":"%s","id":"%d","type":"message.updated","data":{"id":"%s","session_id":"%s","run_id":"%s","role":"assistant","kind":"%s","text":"%s"}}`+"\n\n", i+1, sid, i+1, messageID, sid, rid, kind, kind)
 		}
 		_, _ = fmt.Fprintf(w, "id: 3\ndata: "+`{"session_id":"%s","id":"3","type":"run.updated","data":{"id":"%s","session_id":"%s","status":"completed"}}`+"\n\n", sid, rid, sid)
@@ -134,6 +143,9 @@ func TestPollToAnswer(t *testing.T) {
 		case <-ctx.Done():
 			t.Fatal("missing", want)
 		case got := <-tg.sent:
+			if want == "7:false:progress" {
+				close(progress)
+			}
 			if got != want {
 				t.Fatal(got)
 			}

@@ -70,7 +70,7 @@ func (w *workers) scheduleReplies(ctx context.Context) {
 		w.group.Go(func() {
 			defer o.busy.Delete(key)
 			for attempt := 1; attempt <= 3; attempt++ {
-				_, err := w.bots[key.bot].client.Send(ctx, key.topic, body, false)
+				_, err := w.bots[key.bot].client.Send(ctx, key.topic, body, telegram.SendOptions{})
 				if err == nil || ctx.Err() != nil {
 					return
 				}

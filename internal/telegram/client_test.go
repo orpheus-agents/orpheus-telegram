@@ -81,6 +81,7 @@ func TestSendToTopic(t *testing.T) {
 			Thread int64  `json:"message_thread_id"`
 			Action string `json:"action"`
 			Text   string `json:"text"`
+			Silent bool   `json:"disable_notification"`
 			Rich   struct {
 				Markdown string `json:"markdown"`
 			} `json:"rich_message"`
@@ -88,7 +89,7 @@ func TestSendToTopic(t *testing.T) {
 		if err := json.UnmarshalRead(r.Body, &in); err != nil {
 			t.Error(err)
 		}
-		if in.ChatID != -1001234567890 || in.Thread != 42 {
+		if in.ChatID != -1001234567890 || in.Thread != 42 || (!in.Silent && in.Action == "") {
 			t.Error(in)
 		}
 		switch {
@@ -100,7 +101,7 @@ func TestSendToTopic(t *testing.T) {
 		default:
 			t.Errorf("unexpected request: %+v", in)
 		}
-		_, _ = fmt.Fprint(w, `{"ok":true,"result":{"message_id":77}}`)
+		_, _ = fmt.Fprint(w, `{"ok":true,"result":{"message_id":77,"chat":{"id":-1001234567890},"is_topic_message":true,"message_thread_id":42}}`)
 	})
 	ctx := t.Context()
 	me, err := client.Me(ctx)
@@ -112,7 +113,7 @@ func TestSendToTopic(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, rich := range []bool{false, true} {
-		if id, err := client.Send(ctx, topic, "**ok**", rich); err != nil || id != 77 {
+		if id, err := client.Send(ctx, topic, "**ok**", SendOptions{Rich: rich, Silent: true}); err != nil || id != 77 {
 			t.Fatal(id, err)
 		}
 	}
@@ -134,7 +135,7 @@ func TestTelegramErrors(t *testing.T) {
 			w.WriteHeader(tc.code)
 			_, _ = fmt.Fprintf(w, `{"ok":false,"error_code":%d,"description":"%s %s","parameters":{"retry_after":%d}}`, tc.code, tc.description, r.URL.Path, int(tc.delay.Seconds()))
 		})
-		_, err := client.Send(t.Context(), config.Topic{ChatID: 1}, "text", true)
+		_, err := client.Send(t.Context(), config.Topic{ChatID: 1}, "text", SendOptions{Rich: true})
 		api, ok := errors.AsType[*APIError](err)
 		if !ok || api.Code != tc.code || api.InvalidMarkup != tc.markup || api.RetryAfter != tc.delay || strings.Contains(err.Error(), "123:") {
 			t.Fatalf("error: %v", err)
@@ -177,14 +178,14 @@ func TestGeneralUsesChatSend(t *testing.T) {
 			_, _ = fmt.Fprint(w, `{"ok":true,"result":true}`)
 			return
 		}
-		_, _ = fmt.Fprint(w, `{"ok":true,"result":{"message_id":77}}`)
+		_, _ = fmt.Fprint(w, `{"ok":true,"result":{"message_id":77,"chat":{"id":-1,"type":"supergroup","is_forum":true}}}`)
 	})
 	topic := config.Topic{ChatID: -1, TopicID: 1}
 	if err := client.Typing(t.Context(), topic); err != nil {
 		t.Fatal(err)
 	}
 	for _, rich := range []bool{false, true} {
-		if _, err := client.Send(t.Context(), topic, "ok", rich); err != nil {
+		if _, err := client.Send(t.Context(), topic, "ok", SendOptions{Rich: rich}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -204,5 +205,28 @@ func TestPollAfterDelayedReceipt(t *testing.T) {
 	page, next, err := client.Poll(t.Context(), Cursor{Offset: 3000005, LastUpdate: created.Add(12 * time.Hour)})
 	if err != nil || len(page) != 1 || next.Offset != 3000001 {
 		t.Fatal(page, next, err)
+	}
+}
+
+func TestReceiptDestination(t *testing.T) {
+	for _, tc := range []struct {
+		chat, thread int64
+		topic, match bool
+	}{
+		{8, 0, false, false}, {7, 11, true, false}, {7, 12, true, true}, {7, 0, true, false}, {-5, 33, false, true},
+	} {
+		c := testClient(t, func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = fmt.Fprintf(w, `{"ok":true,"result":{"message_id":77,"chat":{"id":%d},"is_topic_message":%t,"message_thread_id":%d}}`, tc.chat, tc.topic, tc.thread)
+		})
+		dest := config.Topic{ChatID: 7, TopicID: 12}
+		if tc.chat < 0 {
+			dest = config.Topic{ChatID: -5}
+		}
+		for _, rich := range []bool{false, true} {
+			id, err := c.Send(t.Context(), dest, "ok", SendOptions{Rich: rich})
+			if tc.match && (err != nil || id != 77) || !tc.match && !errors.Is(err, ErrWrongDestination) {
+				t.Fatal(tc, id, err)
+			}
+		}
 	}
 }

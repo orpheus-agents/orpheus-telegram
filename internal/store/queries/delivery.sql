@@ -26,3 +26,7 @@ WHERE bot_id = $1 AND kind = $2 AND source_id = $3 AND part = $4
 
 -- name: AdvanceOutput :exec
 UPDATE dialogs SET last_seq = last_seq + 1 WHERE id = $1;
+
+-- name: DiscardProgress :exec
+DELETE FROM deliveries WHERE dialog_id = $1 AND generation = $2
+ AND kind = 'message' AND NOT is_final AND telegram_message_id IS NULL AND NOT failed;

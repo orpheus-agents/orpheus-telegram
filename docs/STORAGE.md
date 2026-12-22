@@ -76,3 +76,6 @@ the same source, so keep receipts by bot, kind and source ID until another
 run replaces the current run or the dialog resets. Completed rejection
 notices can be removed once the corresponding request has left the queue.
 Keep all parts of a delivery while any part has a scheduled retry.
+
+Discarding unsent commentary uses the existing `deliveries_dialog` index
+on the dialog and generation. Published receipts stay in place.

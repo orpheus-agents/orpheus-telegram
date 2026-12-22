@@ -142,6 +142,9 @@ func (s *State) Stop(ctx context.Context, q *db.Queries, reset bool, now time.Ti
 		s.EventCursor = nil
 		key = localize.NewDialog
 	} else {
+		if err := s.discardProgress(ctx, q); err != nil {
+			return "", err
+		}
 		pending, err := s.pending(ctx, q)
 		if err != nil {
 			return "", err
@@ -165,4 +168,9 @@ func (s *State) Stop(ctx context.Context, q *db.Queries, reset bool, now time.Ti
 		store.Wake(&s.Dialog, now)
 	}
 	return key, nil
+}
+
+// Only one run owns a dialog at a time. Keep final answers and notices.
+func (s State) discardProgress(ctx context.Context, q *db.Queries) error {
+	return q.DiscardProgress(ctx, db.DiscardProgressParams{DialogID: s.ID, Generation: s.Generation})
 }

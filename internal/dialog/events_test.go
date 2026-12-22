@@ -44,6 +44,9 @@ func TestEventCommit(t *testing.T) {
 	apply(orpheus.Event{ID: "2", Message: msg})
 	msg.Text = "working"
 	apply(orpheus.Event{ID: "3", Message: msg})
+	if parts, err := q.DueParts(ctx, 10); err != nil || len(parts) != 1 || parts[0].IsFinal {
+		t.Fatal(parts, err)
+	}
 	// Same message ID, now projected as a final answer.
 	msg.Kind = new(api.Answer)
 	msg.Text = "done\x00"
@@ -54,10 +57,7 @@ func TestEventCommit(t *testing.T) {
 		t.Fatal(s)
 	}
 	parts, err := q.DueParts(ctx, 10)
-	if err != nil || len(parts) != 2 {
-		t.Fatal(parts, err)
-	}
-	if parts[0].IsFinal || !parts[1].IsFinal || parts[1].Body != "done�" || parts[0].SourceID == parts[1].SourceID {
+	if err != nil || len(parts) != 1 || !parts[0].IsFinal || parts[0].Body != "done�" {
 		t.Fatal(parts)
 	}
 	if _, err := s.Stop(ctx, q, true, time.Now()); err != nil {
@@ -85,5 +85,34 @@ func TestFailedRunNoticeOnce(t *testing.T) {
 	parts, err := q.DueParts(t.Context(), 10)
 	if err != nil || len(parts) != 1 || parts[0].Kind != "run_status" {
 		t.Fatal(parts, err)
+	}
+}
+
+func TestPendingCommentsExpire(t *testing.T) {
+	for _, stop := range []bool{false, true} {
+		ctx := t.Context()
+		q, s, c := queued(t)
+		p := testPolicy(t)
+		p.Workflow.SendCommentary = true
+		sid, rid := uuid.New(), uuid.New()
+		s.Session.Session = conversation.Session{ID: sid.String(), Latest: conversation.Run{ID: rid.String(), Status: "accepted"}}
+		progress := func(seq string) {
+			m := &api.Message{ID: uuid.New(), RunID: rid, Role: api.Assistant, Kind: new(api.Progress), Text: "working"}
+			if err := s.Apply(ctx, q, p, c, sid.String(), orpheus.Event{ID: seq, Message: m}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		progress("1")
+		if stop {
+			if _, err := s.Stop(ctx, q, false, time.Now()); err != nil {
+				t.Fatal(err)
+			}
+		} else if err := s.runEvent(ctx, q, c, &api.Run{ID: rid, Status: api.RunStatusCompleted}); err != nil {
+			t.Fatal(err)
+		}
+		progress("2")
+		if parts, err := q.DueParts(ctx, 10); err != nil || len(parts) != 0 {
+			t.Fatal(parts, err)
+		}
 	}
 }

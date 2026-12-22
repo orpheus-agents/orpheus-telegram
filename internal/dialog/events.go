@@ -59,7 +59,12 @@ func (s *State) Apply(ctx context.Context, q *db.Queries, p Policy, c *localize.
 		m := e.Message
 		if m.Role == api.Assistant && m.Kind != nil && strings.TrimSpace(m.Text) != "" {
 			final := *m.Kind == api.Answer
-			if final || *m.Kind == api.Progress && p.Workflow.SendCommentary {
+			if final || *m.Kind == api.Progress && p.Workflow.SendCommentary && s.Active() && !s.Session.Answered && s.Cancel == nil {
+				if final {
+					if err := s.discardProgress(ctx, q); err != nil {
+						return err
+					}
+				}
 				// OpenCode can promote a progress item to an answer in place.
 				id := m.ID
 				if !final {
@@ -90,6 +95,9 @@ func (s *State) runEvent(ctx context.Context, q *db.Queries, c *localize.Catalog
 	store.Wake(&s.Dialog, time.Now())
 	if s.Active() {
 		return nil
+	}
+	if err := s.discardProgress(ctx, q); err != nil {
+		return err
 	}
 	if r.FinalMessage != nil && strings.TrimSpace(r.FinalMessage.Text) != "" && !s.Session.Answered {
 		if err := delivery.Stage(ctx, q, s.Dialog, "message", r.FinalMessage.ID, strings.ReplaceAll(r.FinalMessage.Text, "\x00", "�"), true); err != nil {

@@ -131,19 +131,28 @@ func (c *Client) Typing(ctx context.Context, topic config.Topic) error {
 	}))
 }
 
+var ErrWrongDestination = errors.New("unexpected chat or topic in Telegram receipt")
+
+type SendOptions struct{ Rich, Silent bool }
+
 // Send makes exactly one attempt. The delivery queue owns retries and
 // splitting a rejected rich message into plain text parts.
-func (c *Client) Send(ctx context.Context, topic config.Topic, body string, rich bool) (int64, error) {
+func (c *Client) Send(ctx context.Context, topic config.Topic, body string, opts SendOptions) (int64, error) {
 	chat := telego.ChatID{ID: topic.ChatID}
 	var m *telego.Message
 	var err error
-	if rich {
-		m, err = c.bot.SendRichMessage(ctx, &telego.SendRichMessageParams{ChatID: chat, MessageThreadID: threadID(topic), RichMessage: telego.InputRichMessage{Markdown: body}})
+	if opts.Rich {
+		m, err = c.bot.SendRichMessage(ctx, &telego.SendRichMessageParams{ChatID: chat, MessageThreadID: threadID(topic), DisableNotification: opts.Silent, RichMessage: telego.InputRichMessage{Markdown: body}})
 	} else {
-		m, err = c.bot.SendMessage(ctx, &telego.SendMessageParams{ChatID: chat, MessageThreadID: threadID(topic), Text: body})
+		m, err = c.bot.SendMessage(ctx, &telego.SendMessageParams{ChatID: chat, MessageThreadID: threadID(topic), DisableNotification: opts.Silent, Text: body})
 	}
 	if err != nil {
 		return 0, safeError(ctx, err)
+	}
+	if m != nil {
+		if dest, ok := messageTopic(m); !ok || dest != topic {
+			return 0, ErrWrongDestination
+		}
 	}
 	if m == nil || m.MessageID <= 0 {
 		return 0, errors.New("missing Telegram message ID")

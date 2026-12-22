@@ -46,7 +46,7 @@ func Stage(ctx context.Context, q *db.Queries, d db.Dialog, kind string, id uuid
 }
 
 type Sender interface {
-	Send(context.Context, config.Topic, string, bool) (int64, error)
+	Send(context.Context, config.Topic, string, telegram.SendOptions) (int64, error)
 }
 
 // Dispatch verifies a due candidate under the dialog lock, records the
@@ -70,7 +70,7 @@ func Dispatch(ctx context.Context, pool *pgxpool.Pool, client Sender, candidate 
 	if err != nil || attempt.Part == 0 {
 		return err
 	}
-	id, sendErr := client.Send(ctx, topic, attempt.Body, attempt.Rich)
+	id, sendErr := client.Send(ctx, topic, attempt.Body, telegram.SendOptions{Rich: attempt.Rich, Silent: attempt.Kind == "message" && !attempt.IsFinal})
 	// Commit the result even when shutdown races a successful send.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
@@ -136,6 +136,9 @@ func finish(ctx context.Context, q *db.Queries, p db.Delivery, id *int64, at *ti
 }
 
 func retry(p *db.Delivery, err error) (time.Duration, bool) {
+	if errors.Is(err, telegram.ErrWrongDestination) {
+		return 0, true
+	}
 	delay := time.Second << min(5, p.Attempts-1)
 	if e, ok := errors.AsType[*telegram.APIError](err); ok {
 		switch {

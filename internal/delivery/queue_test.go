@@ -18,10 +18,13 @@ import (
 
 type stub struct {
 	calls int
+	opts  telegram.SendOptions
 	send  func(string, bool) (int64, error)
 }
 
-func (s *stub) Send(_ context.Context, _ config.Topic, text string, rich bool) (int64, error) {
+func (s *stub) Send(_ context.Context, _ config.Topic, text string, opts telegram.SendOptions) (int64, error) {
+	s.opts = opts
+	rich := opts.Rich
 	s.calls++
 	return s.send(text, rich)
 }
@@ -106,6 +109,16 @@ func TestDelivery(t *testing.T) {
 	send(due(1))
 	stage(uuid.New(), "comment", false)
 	send(due(1))
+	if !client.opts.Silent {
+		t.Fatal("comment was not silent")
+	}
+	stage(uuid.New(), "wrong chat", true)
+	client.send = func(string, bool) (int64, error) { return 0, telegram.ErrWrongDestination }
+	send(due(1))
+	due(0)
+	if client.opts.Silent {
+		t.Fatal("silent final")
+	}
 	rows, err := q.RecentMessages(ctx, db.RecentMessagesParams{DialogID: d.ID, Through: 20})
 	if err != nil || len(rows) != 3 || !rows[0].Outgoing || rows[0].Body != "**bold**" {
 		t.Fatal(len(rows), err)
