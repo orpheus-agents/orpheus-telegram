@@ -84,6 +84,9 @@ func Window(rows []db.Message, b Batch, tokens int) ([]db.Message, error) {
 }
 
 func cost(m db.Message) int64 {
+	if m.Excluded {
+		return 0
+	}
 	return int64(32 + len(m.AuthorName) + len(m.Body) + len(m.ForwardOrigin) + len(m.Attachments))
 }
 

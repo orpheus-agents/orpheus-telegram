@@ -59,3 +59,15 @@ mappings, templates, `services`, `env_from`, execution limits, file settings
 and the preparation hook. The order of services and environment names
 does not matter. Routing, trigger and scheduling changes leave this
 revision intact.
+
+## Batching and history
+
+A zero `message_batch_window` starts one request at a time. A positive
+window combines requests up to the cutoff measured from the first request.
+Later requests wait for the next batch. Album parts share one position,
+even if the caption arrives later.
+
+The store keeps recent messages in PostgreSQL for session recovery.
+It retains up to 256 recent rows within `initial_context_token_budget`
+and preserves pending requests, unfinished albums and unresolved
+clarifications. Pending work can temporarily exceed the history limit.
