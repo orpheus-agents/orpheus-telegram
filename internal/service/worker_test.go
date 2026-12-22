@@ -1,0 +1,168 @@
+package service
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/mymmrac/telego"
+	"github.com/orpheus-agents/orpheus-telegram/internal/config"
+	"github.com/orpheus-agents/orpheus-telegram/internal/dialog"
+	"github.com/orpheus-agents/orpheus-telegram/internal/localize"
+	"github.com/orpheus-agents/orpheus-telegram/internal/orpheus"
+	"github.com/orpheus-agents/orpheus-telegram/internal/telegram"
+	"github.com/orpheus-agents/orpheus-telegram/internal/testdb"
+	"github.com/orpheus-agents/orpheus-telegram/migrations"
+)
+
+type fakeBot struct {
+	sent   chan string
+	typing atomic.Int32
+}
+
+func (f *fakeBot) Poll(ctx context.Context, c telegram.Cursor) ([]telego.Update, telegram.Cursor, error) {
+	if c.Offset != 0 {
+		<-ctx.Done()
+		return nil, c, ctx.Err()
+	}
+	m := &telego.Message{MessageID: 1, Date: time.Now().Unix(), Chat: telego.Chat{ID: 7, Type: telego.ChatTypePrivate}, From: &telego.User{ID: 7}, Text: "check logs"}
+	return []telego.Update{{UpdateID: 1, Message: m}}, telegram.Cursor{Offset: 2, LastUpdate: time.Now()}, nil
+}
+func (f *fakeBot) Typing(context.Context, config.Topic) error { f.typing.Add(1); return nil }
+func (f *fakeBot) Send(ctx context.Context, t config.Topic, body string, rich bool) (int64, error) {
+	select {
+	case <-ctx.Done():
+		return 0, ctx.Err()
+	case f.sent <- fmt.Sprintf("%d:%t:%s", t.ChatID, rich, body):
+	}
+	if rich {
+		return 13, nil
+	}
+	return 12, nil
+}
+
+func TestPollToAnswer(t *testing.T) {
+	dsn := testdb.Schema(t)
+	if err := migrations.Run(t.Context(), dsn, "up"); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
+	defer cancel()
+	pool, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	t.Setenv("TELEGRAM_LANGUAGE", "en")
+	c, err := localize.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	flow := config.Workflow{ID: "test", AllowedUserIDs: []int64{7}, DirectMessages: true, SendCommentary: true, MaxConcurrentRuns: 1, InitialContextTokens: 2000, Profile: "dev", SandboxTemplate: "linux", Files: config.Files{Service: "telegram"}, HookTimeoutSeconds: 30, MaxSessionTokens: 1000}
+	p, err := dialog.NewPolicy(flow, 1<<20, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	flows := []config.Workflow{flow}
+	inbox, err := dialog.NewInbox(pool, telego.User{ID: 9, IsBot: true, Username: "OpsBot"}, flows, c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	routes, err := config.NewRoutes(9, flows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sid, rid := uuid.New(), uuid.New()
+	var submissions atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/sessions" {
+			submissions.Add(1)
+			body, _ := io.ReadAll(r.Body)
+			if r.Method != "POST" || !strings.Contains(string(body), "check logs") || r.Header.Get("Idempotency-Key") == "" {
+				t.Error("wrong admission")
+			}
+			w.WriteHeader(http.StatusAccepted)
+			_, _ = fmt.Fprintf(w, `{"session_id":"%s","run_id":"%s","message_id":"%s"}`, sid, rid, uuid.New())
+			return
+		}
+		if !strings.HasSuffix(r.URL.Path, "/events/stream") || r.URL.Query().Get("after") != "0" {
+			t.Error("unexpected request", r.URL)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		// OpenCode can turn a comment into an answer under the same ID.
+		messageID := uuid.New()
+		for i, kind := range []string{"progress", "answer"} {
+			_, _ = fmt.Fprintf(w, "id: %d\ndata: "+`{"session_id":"%s","id":"%d","type":"message.updated","data":{"id":"%s","session_id":"%s","run_id":"%s","role":"assistant","kind":"%s","text":"%s"}}`+"\n\n", i+1, sid, i+1, messageID, sid, rid, kind, kind)
+		}
+		_, _ = fmt.Fprintf(w, "id: 3\ndata: "+`{"session_id":"%s","id":"3","type":"run.updated","data":{"id":"%s","session_id":"%s","status":"completed"}}`+"\n\n", sid, rid, sid)
+	}))
+	defer srv.Close()
+	core, err := orpheus.New(srv.URL, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	x := &dialog.Executor{DB: pool, Core: core, Catalog: c, Routes: routes, Policies: map[string]dialog.Policy{"test": p}, Capacity: &dialog.Capacity{}}
+	tg := &fakeBot{sent: make(chan string, 4)}
+	w := &workers{pool: pool, bots: map[int64]bot{9: {tg, inbox, x}}, wake: make(chan struct{}, 1)}
+	done := make(chan error, 1)
+	go func() { done <- w.run(ctx) }()
+	defer func() { cancel(); <-done }()
+	for _, want := range []string{"7:false:progress", "7:true:answer"} {
+		select {
+		case <-ctx.Done():
+			t.Fatal("missing", want)
+		case got := <-tg.sent:
+			if got != want {
+				t.Fatal(got)
+			}
+		}
+	}
+	for {
+		var count int
+		if err := pool.QueryRow(ctx, "SELECT count(*) FROM messages WHERE outgoing").Scan(&count); err != nil {
+			t.Fatal(err)
+		}
+		if count == 1 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if submissions.Load() != 1 || tg.typing.Load() == 0 {
+		t.Fatal(submissions.Load(), tg.typing.Load())
+	}
+}
+
+func TestInterrupt(t *testing.T) {
+	w := &workers{wake: make(chan struct{}, 1)}
+	op, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	send, abort := context.WithCancel(t.Context())
+	defer abort()
+	w.steps.Store(int64(9), cancel)
+	w.sends.Store(int64(9), abort)
+	w.interrupt(8, true)
+	if op.Err() != nil || send.Err() != nil {
+		t.Fatal("interrupted another dialog")
+	}
+	w.interrupt(9, false)
+	if op.Err() == nil || send.Err() != nil {
+		t.Fatal("stop should only stop agent work")
+	}
+	w.watch(t.Context(), op, dialog.State{ID: 9})
+	if _, ok := w.streams.Load(int64(9)); ok {
+		t.Fatal("started stream after interrupt")
+	}
+	w.interrupt(9, true)
+	if send.Err() == nil {
+		t.Fatal("reset left delivery in progress")
+	}
+}
