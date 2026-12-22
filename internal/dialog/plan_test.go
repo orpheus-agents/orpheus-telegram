@@ -99,7 +99,7 @@ func TestPlanWaitsForPassiveAlbum(t *testing.T) {
 	q, s, _ := queued(t)
 	ctx := t.Context()
 	s.ProcessedThrough = 4
-	s.NextActionAt = nil
+
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	for _, m := range []db.InsertMessageParams{
 		{TelegramMessageID: 5, MediaGroupID: new("A"), SentAt: now},
@@ -109,30 +109,68 @@ func TestPlanWaitsForPassiveAlbum(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	s.NextActionAt = nil
+
 	p := testPolicy(t)
 	b, err := s.Plan(ctx, q, p, now)
 	if err != nil || b.Through != 6 || s.Submit != nil || s.NextActionAt == nil || !s.NextActionAt.Equal(now.Add(time.Second)) {
 		t.Fatal(b, err)
+	}
+	if err := s.Save(ctx, q); err != nil {
+		t.Fatal(err)
+	}
+	if ids, err := q.DueDialogs(ctx, 1); err != nil || len(ids) != 0 {
+		t.Fatal(ids, err)
 	}
 	if _, err := s.Plan(ctx, q, p, now.Add(time.Second)); err != nil || s.Submit == nil {
 		t.Fatal(err)
 	}
 }
 
-func TestPlanExcludesHiddenAlbumParts(t *testing.T) {
+func TestPolicyEnvelope(t *testing.T) {
 	p := testPolicy(t)
-	rows := []db.Message{
-		{Seq: 1, Part: 1, Excluded: true, Body: "hidden"},
-		{Seq: 1, Part: 2, Body: "visible", TelegramMessageID: 2, MediaGroupID: new("A")},
-		{Seq: 2, Part: 1, IsTrigger: true, Body: "request", TelegramMessageID: 3},
+	if _, err := NewPolicy(p.Workflow, 4096, false); err == nil {
+		t.Fatal("hook cannot fit")
 	}
-	sub, err := (State{BotID: 9}).prepare(p, conversation.CreateSession, rows, conversation.Batch{First: 2, Through: 2})
-	if err != nil || sub == nil {
+	p.Workflow.Instructions = strings.Repeat("x", 1<<20)
+	if _, err := NewPolicy(p.Workflow, 1<<20, false); err == nil {
+		t.Fatal("instructions cannot fit")
+	}
+}
+
+func TestPlanExcludesHiddenAlbumParts(t *testing.T) {
+	ctx := t.Context()
+	pool := database(t)
+	q := db.New(pool)
+	p := testPolicy(t)
+	if err := q.EnsureBot(ctx, 9); err != nil {
 		t.Fatal(err)
 	}
-	body := string(sub.Operation.Body)
-	if strings.Contains(body, "hidden") || !strings.Contains(body, "visible") {
-		t.Fatal("unexpected context")
+	if err := q.EnsureDialog(ctx, db.EnsureDialogParams{BotID: 9, ChatID: -1, Workflow: "ops"}); err != nil {
+		t.Fatal(err)
+	}
+	row, err := q.LockDialog(ctx, db.LockDialogParams{BotID: 9, ChatID: -1, Workflow: "ops"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = pool.Exec(ctx, `INSERT INTO messages(dialog_id,seq,part,telegram_message_id,sent_at,body,media_group_id,excluded,is_trigger) VALUES
+ ($1,1,1,1,now(),'hidden','A',true,false),
+ ($1,1,2,2,now(),'visible','A',false,false),
+ ($1,2,1,3,now(),'request',null,false,true)`, row.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := State{Dialog: row}
+	s.LastSeq = 2
+	if _, err := s.Plan(ctx, q, p, time.Now()); err != nil || s.Submit == nil {
+		t.Fatal(err)
+	}
+	body := string(s.Submit.Operation.Body)
+	if strings.Contains(body, "hidden") || !strings.Contains(body, "visible") || s.Submit.MaxTokens != 10000 {
+		t.Fatal("unexpected context or limit")
+	}
+	s.Submit = nil
+	p.MaxBytes = 1
+	if b, err := s.Plan(ctx, q, p, time.Now()); !errors.Is(err, conversation.ErrOversize) || b.First != 2 || b.Through != 2 {
+		t.Fatal(b, err)
 	}
 }

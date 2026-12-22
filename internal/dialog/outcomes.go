@@ -32,13 +32,17 @@ func (s State) notice(ctx context.Context, q *db.Queries, c *localize.Catalog, k
 	return delivery.Stage(ctx, q, s.Dialog, kind, id, text, false)
 }
 
-// Reject releases a definitive refusal without exposing it in future history.
-// Access revocations use an empty key to suppress Telegram notifications.
-func (s *State) Reject(ctx context.Context, q *db.Queries, c *localize.Catalog, b conversation.Batch, key localize.Key) error {
-	id := uuid.New()
-	if s.Submit != nil {
-		id = s.Submit.Operation.Key
+// Rejected applies a remote refusal only to its own submission.
+func (s *State) Rejected(ctx context.Context, q *db.Queries, c *localize.Catalog, id uuid.UUID, key localize.Key) error {
+	if s.Submit == nil || s.Submit.Operation.Key != id {
+		return nil
 	}
+	return s.reject(ctx, q, c, s.Submit.Batch, key, id)
+}
+
+// Planning failures have no operation key. Handle them in the transaction
+// that selected the batch, before the dialog lock is released.
+func (s *State) reject(ctx context.Context, q *db.Queries, c *localize.Catalog, b conversation.Batch, key localize.Key, id uuid.UUID) error {
 	if err := q.ExcludeRequests(ctx, db.ExcludeRequestsParams{DialogID: s.ID, FirstSeq: b.First, LastSeq: b.Through}); err != nil {
 		return err
 	}
@@ -53,7 +57,7 @@ func (s *State) Reject(ctx context.Context, q *db.Queries, c *localize.Catalog, 
 
 // Accepted binds the acknowledgment to its exact operation. It never
 // resurrects a submission cleared by a control command.
-func (s *State) Accepted(ctx context.Context, q *db.Queries, key uuid.UUID, a api.Accepted, p Policy) error {
+func (s *State) Accepted(ctx context.Context, q *db.Queries, key uuid.UUID, a api.Accepted) error {
 	sub := s.Submit
 	if sub == nil || sub.Operation.Key != key {
 		return nil
@@ -66,7 +70,7 @@ func (s *State) Accepted(ctx context.Context, q *db.Queries, key uuid.UUID, a ap
 		}
 	default:
 		if sub.Operation.SessionID == uuid.Nil {
-			s.Session = Snapshot{ID: a.SessionID.String(), Revision: sub.Revision, AllowMultipleRuns: true, MaxTokens: p.Workflow.MaxSessionTokens, Target: sub.Target}
+			s.Session = Snapshot{ID: a.SessionID.String(), Revision: sub.Revision, AllowMultipleRuns: true, MaxTokens: sub.MaxTokens, Target: sub.Target}
 			s.EventCursor = nil
 		}
 		s.Session.Latest = conversation.Run{ID: a.RunID.String(), Status: "accepted"}

@@ -33,6 +33,7 @@ type Snapshot struct {
 }
 
 type Submission struct {
+	MaxTokens int64
 	Import    *sandbox.Manifest
 	From      int64
 	Started   bool

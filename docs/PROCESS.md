@@ -16,6 +16,6 @@ then checks for [routing conflicts](ROUTING.md) across each bot's workflows.
 | Optional variable | Default and behavior |
 | --- | --- |
 | `WORKFLOWS_DIR` | `workflows`. Directory containing [Markdown workflows](WORKFLOWS.md) |
-| `MAX_REQUEST_BYTES` | 1,048,576 bytes per Orpheus request. Accepts 4,096 through 1,048,576 inclusive |
+| `MAX_REQUEST_BYTES` | 1,048,576 bytes per Orpheus request. Accepts 16,384 through 1,048,576 inclusive. The hook and workflow instructions must fit a minimal session request |
 | `TELEGRAM_PROXY_URL` | No explicit proxy. Set an HTTP, HTTPS or SOCKS5 proxy for all bots |
 | `TELEGRAM_LANGUAGE` | [Connector messages](LANGUAGE.md) in English (`en`) or Russian (`ru`). Defaults to `en` |

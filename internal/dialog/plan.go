@@ -28,7 +28,16 @@ type Policy struct {
 
 func NewPolicy(w config.Workflow, maxBytes int, canImport bool) (Policy, error) {
 	rev, err := w.EffectiveRevision(sandbox.BeforeRun())
-	return Policy{w, rev, maxBytes, canImport}, err
+	if err != nil {
+		return Policy{}, err
+	}
+	p := Policy{w, rev, maxBytes, canImport}
+	probe := State{BotID: 1, Workflow: w.ID, ChatID: 1, Generation: 1}
+	_, err = probe.prepare(p, conversation.CreateSession, []db.Message{{Seq: 1, Part: 1, IsTrigger: true, TelegramMessageID: 1, Body: "x"}}, conversation.Batch{First: 1, Through: 1})
+	if errors.Is(err, conversation.ErrOversize) {
+		return Policy{}, fmt.Errorf("workflow %q: MAX_REQUEST_BYTES or context budget cannot fit a minimal session", w.ID)
+	}
+	return p, err
 }
 
 // Plan selects a single operation while the dialog is locked. The caller
@@ -38,6 +47,7 @@ func (s *State) Plan(ctx context.Context, q *db.Queries, p Policy, now time.Time
 	if s.Cancel != nil || s.Submit != nil || p.Workflow.Draining {
 		return conversation.Batch{}, nil
 	}
+	s.NextActionAt = nil
 	rows, err := q.TriggerPage(ctx, db.TriggerPageParams{DialogID: s.ID, ProcessedThrough: s.ProcessedThrough})
 	if err != nil {
 		return conversation.Batch{}, err
@@ -48,7 +58,7 @@ func (s *State) Plan(ctx context.Context, q *db.Queries, p Policy, now time.Time
 	}
 	album, err := q.UnfinishedAlbum(ctx, db.UnfinishedAlbumParams{DialogID: s.ID, ProcessedThrough: s.ProcessedThrough, Through: b.Through})
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		return b, err
+		return conversation.Batch{}, err
 	}
 	if album != nil && album.After(b.ReadyAt) {
 		b.ReadyAt = *album
@@ -64,20 +74,21 @@ func (s *State) Plan(ctx context.Context, q *db.Queries, p Policy, now time.Time
 	if action == conversation.CreateSession {
 		rows, err = q.History(ctx, db.HistoryParams{DialogID: s.ID, Through: b.Through})
 		if err != nil {
-			return b, err
+			return conversation.Batch{}, err
 		}
 		slices.Reverse(rows)
 	} else {
 		rows, err = q.InputWindow(ctx, db.InputWindowParams{DialogID: s.ID, ProcessedThrough: s.ProcessedThrough, Through: b.Through})
 		if err != nil {
-			return b, err
+			return conversation.Batch{}, err
 		}
 		slices.Reverse(rows)
 	}
 	op, err := s.prepare(p, action, rows, b)
-	if err == nil {
-		s.Submit = op
+	if err != nil && !errors.Is(err, conversation.ErrOversize) && !errors.Is(err, conversation.ErrProfileRemoved) && !errors.Is(err, conversation.ErrConflictingTags) {
+		return conversation.Batch{}, err
 	}
+	s.Submit = op
 	return b, err
 }
 
@@ -120,7 +131,7 @@ func (s State) prepare(p Policy, action conversation.Operation, rows []db.Messag
 		if len(in.FileManifest) <= 64<<10 {
 			op, err := orpheus.Prepare(p.Workflow, in, p.MaxBytes)
 			if err == nil {
-				sub := &Submission{Operation: op, From: rows[0].Seq, Batch: b, Target: target, Revision: p.Revision}
+				sub := &Submission{Operation: op, MaxTokens: p.Workflow.MaxSessionTokens, From: rows[0].Seq, Batch: b, Target: target, Revision: p.Revision}
 				if action == conversation.Clarify && len(manifest.Files) > 0 {
 					if !p.CanImport {
 						return nil, nil

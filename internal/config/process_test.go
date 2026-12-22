@@ -22,12 +22,12 @@ func TestLoadProcess(t *testing.T) {
 		t.Fatal("unexpected configuration", err)
 	}
 	t.Run("explicit limit", func(t *testing.T) {
-		t.Setenv("MAX_REQUEST_BYTES", "4096")
+		t.Setenv("MAX_REQUEST_BYTES", "16384")
 		p, err := LoadProcess()
-		if err != nil || p.MaxRequestBytes != 4096 {
+		if err != nil || p.MaxRequestBytes != 16384 {
 			t.Fatal(p.MaxRequestBytes, err)
 		}
-		t.Setenv("MAX_REQUEST_BYTES", "4095")
+		t.Setenv("MAX_REQUEST_BYTES", "16383")
 		if _, err := LoadProcess(); err == nil {
 			t.Fatal("accepted limit below minimum")
 		}
