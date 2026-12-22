@@ -42,7 +42,7 @@ func TestImport(t *testing.T) {
 		cmd.Env = []string{"ORPHEUS_WORKSPACE_PATH=" + root, "ORPHEUS_TELEGRAM_REQUEST=" + manifest}
 		cmd.Stdin = bytes.NewReader(body)
 		out, err := cmd.CombinedOutput()
-		if (err != nil) != wantError {
+		if (err != nil) != wantError || (!wantError && string(out) != "OK\n") {
 			t.Fatalf("%v %s", err, out)
 		}
 		return root
