@@ -203,5 +203,7 @@ def main():
 
 try:
     main()
+    if sys.argv[1:] == ["import"]:
+        print("OK", flush=True)
 except Exception:
     sys.exit("Telegram input preparation failed")

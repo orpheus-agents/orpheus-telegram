@@ -14,3 +14,25 @@ Each attachment has a result in
 `.orpheus/telegram/<batch>/<message_id>.json` under the workspace.
 Read its `path` for the local file or `skipped` for the reason it is
 unavailable. The original filename is metadata. Never use it as a path.
+
+## Files sent during a run
+
+The optional AgentBox adapter reads `AGENTBOX_API_KEY` and uses
+`AGENTBOX_API_URL` for a custom endpoint. It prepares files for active
+runs. Without the adapter, file requests wait for the next run.
+
+The adapter checks the run and sandbox before connecting. AgentBox
+`Connect` may extend the sandbox lifetime or resume a sandbox paused
+between inspection and connection. Leave the key unset to avoid this.
+
+The adapter starts the Python hook as the template's default user in
+`import` mode. It passes the manifest in `ORPHEUS_TELEGRAM_REQUEST` and
+streams files in manifest order over stdin. A signed 64-bit big-endian
+length precedes each payload. The codes `-1` (size limit) and `-2`
+(unavailable) carry no payload.
+
+The deadline covers inspection through completion. The adapter checks
+the run after connecting, before writing downloaded files, periodically
+during writes and after completion. If interrupted it attempts to stop
+the hook. Success requires an explicit `OK` line from the hook after
+it publishes the results. A retry replaces results for the same batch.

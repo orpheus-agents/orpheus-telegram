@@ -139,3 +139,80 @@ func TestExcludedPartReservesAlbumPosition(t *testing.T) {
 		t.Fatal(m, err)
 	}
 }
+
+func TestPruneProtectsPendingContext(t *testing.T) {
+	q, d := testDialog(t)
+	now := time.Now()
+	ctx := t.Context()
+	for i := int64(1); i <= 600; i++ {
+		if err := Record(ctx, q, &d, 0, db.InsertMessageParams{TelegramMessageID: i, Body: "x", SentAt: now, IsTrigger: i == 500}, false, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(first int64) {
+		t.Helper()
+		if err := Prune(ctx, q, d, 110, now); err != nil {
+			t.Fatal(err)
+		}
+		rows, err := q.NewMessages(ctx, db.NewMessagesParams{DialogID: d.ID, Through: d.LastSeq})
+		if err != nil || len(rows) == 0 || rows[0].Seq != first {
+			t.Fatal(len(rows), err)
+		}
+	}
+	d.PendingOperation = []byte("{}")
+	check(1)
+	d.PendingOperation = nil
+	check(490)
+	d.ProcessedThrough = 500
+	check(591)
+}
+
+func TestPruneCountsPhysicalAlbumParts(t *testing.T) {
+	q, d, tx := beginDialog(t)
+	ctx := t.Context()
+	now := time.Now()
+	for id := int64(1); id <= 257; id++ {
+		var group *string
+		if id >= 256 {
+			group = new("A")
+		}
+		if err := Record(ctx, q, &d, 0, db.InsertMessageParams{TelegramMessageID: id, MediaGroupID: group, Body: "x", SentAt: now}, false, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := tx.Exec(ctx, "UPDATE messages SET excluded=true,body=repeat('x',100000) WHERE telegram_message_id=256"); err != nil {
+		t.Fatal(err)
+	}
+	if err := Prune(ctx, q, d, 3000, now.Add(2*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	var count, first, last int
+	if err := tx.QueryRow(ctx, "SELECT count(*),min(telegram_message_id),max(telegram_message_id) FROM messages").Scan(&count, &first, &last); err != nil || count != 256 || first != 2 || last != 257 {
+		t.Fatal(count, first, last, err)
+	}
+}
+
+func TestPruneProtectsExcludedTail(t *testing.T) {
+	q, d, tx := beginDialog(t)
+	ctx := t.Context()
+	now := time.Now()
+	add := func(id int64, at time.Time) {
+		t.Helper()
+		if err := Record(ctx, q, &d, 0, db.InsertMessageParams{TelegramMessageID: id, MediaGroupID: new("A"), SentAt: at}, false, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add(1, now.Add(-1100*time.Millisecond))
+	add(2, now.Add(-200*time.Millisecond))
+	if _, err := tx.Exec(ctx, "UPDATE messages SET excluded=true WHERE part=2"); err != nil {
+		t.Fatal(err)
+	}
+	if err := Prune(ctx, q, d, 1, now); err != nil {
+		t.Fatal(err)
+	}
+	add(3, now)
+	tail, err := q.MessageByTelegramID(ctx, db.MessageByTelegramIDParams{DialogID: d.ID, TelegramMessageID: 3})
+	if err != nil || tail.Seq != 1 || tail.Part != 3 {
+		t.Fatal(tail, err)
+	}
+}
