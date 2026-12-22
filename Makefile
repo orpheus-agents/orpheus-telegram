@@ -1,0 +1,36 @@
+COMPOSE = docker compose
+RUN = $(COMPOSE) run --rm --no-deps tools
+export ORPHEUS_UID ?= $(shell if [ "$$(uname -s)" = Linux ]; then id -u; else echo 1000; fi)
+export ORPHEUS_GID ?= $(shell if [ "$$(uname -s)" = Linux ]; then id -g; else echo 1000; fi)
+export ORPHEUS_TOOLS_IMAGE := orpheus-telegram-tools:$(shell cksum < .docker/tools/Dockerfile | awk '{print $$1 "-" $$2}')-$(ORPHEUS_UID)-$(ORPHEUS_GID)
+
+.PHONY: tools tools-build fix gofix tidy-check config-check vuln check
+
+ifeq ($(ORPHEUS_UID),0)
+$(error Run make as a non-root user)
+endif
+
+tools:
+	@docker image inspect "$(ORPHEUS_TOOLS_IMAGE)" >/dev/null 2>&1 || $(COMPOSE) build tools
+tools-build:
+	$(COMPOSE) build tools
+
+tidy-check: tools
+	$(RUN) go mod tidy -diff
+
+config-check: tools
+	$(RUN) golangci-lint config verify
+	$(RUN) hadolint .docker/tools/Dockerfile
+
+vuln: tools
+	$(RUN) trivy fs --no-progress --db-repository ghcr.io/aquasecurity/trivy-db:2 --db-repository mirror.gcr.io/aquasec/trivy-db:2 --scanners vuln,misconfig --exit-code 1 --severity HIGH,CRITICAL --skip-dirs .git --skip-dirs .live .
+
+fix: tools
+	$(RUN) golangci-lint fmt
+
+gofix: tools
+	$(RUN) sh tools/with-packages.sh go fix ./...
+
+check: tidy-check config-check vuln
+	$(RUN) sh tools/test-with-packages.sh
+	$(RUN) sh tools/with-packages.sh make -f tools/go.mk check
