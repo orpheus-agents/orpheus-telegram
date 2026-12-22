@@ -1,0 +1,270 @@
+package dialog
+
+import (
+	"context"
+	"encoding/json/v2"
+	"errors"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/mymmrac/telego"
+	"github.com/orpheus-agents/orpheus-telegram/internal/config"
+	"github.com/orpheus-agents/orpheus-telegram/internal/localize"
+	"github.com/orpheus-agents/orpheus-telegram/internal/store"
+	"github.com/orpheus-agents/orpheus-telegram/internal/store/db"
+	"github.com/orpheus-agents/orpheus-telegram/internal/telegram"
+)
+
+type Inbox struct {
+	OnStop  func(int64, bool)
+	pool    *pgxpool.Pool
+	botID   int64
+	router  *telegram.Router
+	flows   map[string]config.Workflow
+	catalog *localize.Catalog
+}
+
+type Reply struct {
+	Topic config.Topic
+	Text  string
+}
+
+func NewInbox(pool *pgxpool.Pool, bot telego.User, workflows []config.Workflow, catalog *localize.Catalog) (*Inbox, error) {
+	r, err := telegram.NewRouter(bot, workflows)
+	if err != nil {
+		return nil, err
+	}
+	in := &Inbox{pool: pool, botID: bot.ID, router: r, flows: make(map[string]config.Workflow), catalog: catalog}
+	for _, w := range workflows {
+		in.flows[w.ID] = w
+	}
+	return in, nil
+}
+
+func (in *Inbox) Cursor(ctx context.Context) (telegram.Cursor, error) {
+	b, err := db.New(in.pool).BotCursor(ctx, in.botID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return telegram.Cursor{}, nil
+	}
+	if err != nil || b.NextOffset == nil {
+		return telegram.Cursor{}, err
+	}
+	return telegram.Cursor{Offset: *b.NextOffset, LastUpdate: *b.LastUpdateAt}, nil
+}
+
+// Accept applies exactly one page from this bot's single poller. Commands
+// can be answered only once the cursor and dialog changes commit together.
+func (in *Inbox) Accept(ctx context.Context, page []telego.Update, next telegram.Cursor) ([]Reply, error) {
+	if len(page) == 0 {
+		return nil, nil
+	}
+	if next.LastUpdate.IsZero() || next.Offset != int64(page[len(page)-1].UpdateID)+1 {
+		return nil, errors.New("invalid Telegram page cursor")
+	}
+	var replies []Reply
+	stops := map[int64]bool{}
+	err := pgx.BeginFunc(ctx, in.pool, func(tx pgx.Tx) error {
+		q := db.New(tx)
+		if err := q.EnsureBot(ctx, in.botID); err != nil {
+			return err
+		}
+		cursor, err := q.LockCursor(ctx, in.botID)
+		if err != nil {
+			return err
+		}
+		now := time.Now().UTC()
+		// Only deduplicate within a live sequence. Telegram may restart
+		// numbering after a quiet week, including with a smaller first ID.
+		var floor int64
+		if cursor.LastUpdateAt != nil {
+			at := next.PollAt
+			if at.IsZero() {
+				at = now
+			}
+			previous := telegram.Cursor{Offset: *cursor.NextOffset, LastUpdate: *cursor.LastUpdateAt}
+			floor = previous.OffsetAt(at)
+			if floor >= next.Offset {
+				return nil
+			}
+			if floor == 0 && previous.Offset == next.Offset {
+				// A replay of the last unacknowledged page needs a fresh
+				// timestamp so the next poll can acknowledge it.
+				return q.SaveCursor(ctx, db.SaveCursorParams{BotID: in.botID, NextOffset: &next.Offset, LastUpdateAt: &next.LastUpdate})
+			}
+		}
+		for i := range page {
+			u := &page[i]
+			if int64(u.UpdateID) < floor {
+				continue
+			}
+			if change := u.MyChatMember; change != nil {
+				if err := in.membership(ctx, q, change, now, stops); err != nil {
+					return err
+				}
+				continue
+			}
+			m := u.Message
+			if m == nil {
+				m = u.EditedMessage
+			}
+			if m == nil {
+				continue
+			}
+			edit := u.EditedMessage != nil
+			d := in.router.Decide(m, edit)
+			if d.Action == telegram.Ignore {
+				continue
+			}
+			key, data, err := in.apply(ctx, q, d, m, edit, now, stops)
+			if err != nil {
+				return err
+			}
+			if key != "" {
+				text, err := in.catalog.Text(key, data)
+				if err != nil {
+					return err
+				}
+				replies = append(replies, Reply{d.Topic, text})
+			}
+		}
+		return q.SaveCursor(ctx, db.SaveCursorParams{BotID: in.botID, NextOffset: &next.Offset, LastUpdateAt: &next.LastUpdate})
+	})
+	if err != nil {
+		return nil, err
+	}
+	if in.OnStop != nil {
+		for id, reset := range stops {
+			in.OnStop(id, reset)
+		}
+	}
+	return replies, nil
+}
+
+func (in *Inbox) apply(ctx context.Context, q *db.Queries, d telegram.Decision, m *telego.Message, edit bool, now time.Time, stops map[int64]bool) (localize.Key, localize.Data, error) {
+	var data localize.Data
+	switch d.Command {
+	case "/id":
+		return localize.ID, localize.Data{ChatID: d.Topic.ChatID, TopicID: d.Topic.TopicID, UserID: d.Sender.ID}, nil
+	case "/help":
+		return localize.Help, data, nil
+	}
+	if d.Action == telegram.UnsupportedVoice {
+		return localize.Voice, data, nil
+	}
+	id := db.LockDialogParams{BotID: in.botID, ChatID: d.Topic.ChatID, TopicID: d.Topic.TopicID, Workflow: d.Workflow}
+	if !edit {
+		if err := q.EnsureDialog(ctx, db.EnsureDialogParams(id)); err != nil {
+			return "", data, err
+		}
+	}
+	row, err := q.LockDialog(ctx, id)
+	if edit && errors.Is(err, pgx.ErrNoRows) {
+		return "", data, nil
+	}
+	if err != nil {
+		return "", data, err
+	}
+	s, err := Load(row)
+	if err != nil {
+		return "", data, err
+	}
+	var key localize.Key
+	w := in.flows[d.Workflow]
+	switch d.Command {
+	case "/status":
+		key, data = s.Status()
+		return key, data, nil
+	case "/new", "/stop":
+		stops[s.ID] = stops[s.ID] || d.Command == "/new"
+		key, err = s.Stop(ctx, q, d.Command == "/new", now)
+	default:
+		input, e := incoming(m, d, w.Files)
+		if e != nil {
+			return "", data, e
+		}
+		err = store.Record(ctx, q, &s.Dialog, s.FrozenThrough(), input, edit, now)
+	}
+	if err != nil {
+		return "", data, err
+	}
+	if s.Submit == nil {
+		s.PendingOperation = nil
+	}
+	if err := store.Prune(ctx, q, s.Dialog, w.InitialContextTokens, now); err != nil {
+		return "", data, err
+	}
+	return key, data, s.Save(ctx, q)
+}
+
+func incoming(m *telego.Message, d telegram.Decision, limits config.Files) (db.InsertMessageParams, error) {
+	c := telegram.Extract(m, limits)
+	// PostgreSQL text and JSONB reject NUL. Do not poison a whole page.
+	clean := func(v string) string { return strings.ReplaceAll(v, "\x00", "�") }
+	c.Author, c.Text = clean(c.Author), clean(c.Text)
+	if c.Origin != nil {
+		c.Origin.Name = clean(c.Origin.Name)
+	}
+	if c.File != nil {
+		c.File.Name, c.File.MIME = clean(c.File.Name), clean(c.File.MIME)
+	}
+	for i := range d.Tags {
+		d.Tags[i] = clean(d.Tags[i])
+	}
+	v := db.InsertMessageParams{TelegramMessageID: int64(m.MessageID), SentAt: time.Unix(m.Date, 0), AuthorName: c.Author, IsBot: d.Sender.IsBot, Body: c.Text, ReplyTo: c.ReplyTo, IsTrigger: d.Action == telegram.Invoke, Tags: d.Tags}
+	if d.Sender.ID > 0 {
+		v.AuthorID = &d.Sender.ID
+	}
+	if m.MediaGroupID != "" {
+		v.MediaGroupID = &m.MediaGroupID
+	}
+	var err error
+	if c.Origin != nil {
+		v.ForwardOrigin, err = json.Marshal(c.Origin)
+		if err != nil {
+			return v, err
+		}
+	}
+	if c.File != nil {
+		v.Attachments, err = json.Marshal(c.File)
+	}
+	return v, err
+}
+
+func absent(member telego.ChatMember) bool {
+	switch m := member.(type) {
+	case *telego.ChatMemberLeft, *telego.ChatMemberBanned:
+		return true
+	case *telego.ChatMemberRestricted:
+		return !m.IsMember
+	}
+	return false
+}
+
+func (in *Inbox) membership(ctx context.Context, q *db.Queries, change *telego.ChatMemberUpdated, now time.Time, stops map[int64]bool) error {
+	if change.Chat.Type != telego.ChatTypeGroup && change.Chat.Type != telego.ChatTypeSupergroup {
+		return nil
+	}
+	if !absent(change.NewChatMember) && !absent(change.OldChatMember) {
+		return nil
+	}
+	rows, err := q.LockGroup(ctx, db.LockGroupParams{BotID: in.botID, ChatID: change.Chat.ID})
+	if err != nil {
+		return err
+	}
+	for _, row := range rows {
+		s, err := Load(row)
+		if err != nil {
+			return err
+		}
+		stops[s.ID] = true
+		if _, err := s.Stop(ctx, q, true, now); err != nil {
+			return err
+		}
+		if err := s.Save(ctx, q); err != nil {
+			return err
+		}
+	}
+	return nil
+}

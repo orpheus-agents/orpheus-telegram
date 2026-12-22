@@ -96,6 +96,7 @@ func (c *Client) Me(ctx context.Context) (telego.User, error) {
 
 type Cursor struct {
 	Offset     int64
+	PollAt     time.Time
 	LastUpdate time.Time
 }
 
@@ -103,12 +104,8 @@ type Cursor struct {
 // the returned cursor in the same transaction as the updates.
 func (c *Client) Poll(ctx context.Context, committed Cursor) ([]telego.Update, Cursor, error) {
 	params := &telego.GetUpdatesParams{Timeout: 30, AllowedUpdates: []string{"message", "edited_message", "my_chat_member"}}
-	// A new sequence may start at a lower ID after a week without updates.
-	// Receipt can lag creation by the full 24-hour queue retention.
-	const maxAge = 7*24*time.Hour - 24*time.Hour - requestTimeout
-	if age := time.Since(committed.LastUpdate); committed.Offset > 0 && age >= 0 && age < maxAge {
-		params.Offset = int(committed.Offset)
-	}
+	started := time.Now()
+	params.Offset = int(committed.OffsetAt(started))
 	updates, err := c.bot.GetUpdates(ctx, params)
 	if err != nil {
 		return nil, committed, safeError(ctx, err)
@@ -116,7 +113,7 @@ func (c *Client) Poll(ctx context.Context, committed Cursor) ([]telego.Update, C
 	if len(updates) == 0 {
 		return nil, committed, nil
 	}
-	return updates, Cursor{Offset: int64(updates[len(updates)-1].UpdateID) + 1, LastUpdate: time.Now().UTC()}, nil
+	return updates, Cursor{PollAt: started, Offset: int64(updates[len(updates)-1].UpdateID) + 1, LastUpdate: time.Now().UTC()}, nil
 }
 
 // General is routed as topic 1, but Telegram expects an ordinary chat send.
@@ -151,4 +148,14 @@ func (c *Client) Send(ctx context.Context, topic config.Topic, body string, rich
 		return 0, errors.New("missing Telegram message ID")
 	}
 	return int64(m.MessageID), nil
+}
+
+// OffsetAt makes polling and admission use the same sequence boundary.
+// Updates can wait a day before receipt and reset numbering after a week.
+func (c Cursor) OffsetAt(at time.Time) int64 {
+	const maxAge = 6*24*time.Hour - requestTimeout
+	if age := at.Sub(c.LastUpdate); c.Offset > 0 && age >= 0 && age < maxAge {
+		return c.Offset
+	}
+	return 0
 }
