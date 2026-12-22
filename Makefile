@@ -4,11 +4,11 @@ export ORPHEUS_UID ?= $(shell if [ "$$(uname -s)" = Linux ]; then id -u; else ec
 export ORPHEUS_GID ?= $(shell if [ "$$(uname -s)" = Linux ]; then id -g; else echo 1000; fi)
 export ORPHEUS_TOOLS_IMAGE := orpheus-telegram-tools:$(shell cksum < .docker/tools/Dockerfile | awk '{print $$1 "-" $$2}')-$(ORPHEUS_UID)-$(ORPHEUS_GID)
 
-.PHONY: tools tools-build fix gofix tidy-check config-check vuln check
+.PHONY: check-user tools tools-build fix gofix tidy-check config-check vuln check
 
-ifeq ($(ORPHEUS_UID),0)
-$(error Run make as a non-root user)
-endif
+tools tools-build: check-user
+check-user:
+	@test "$$(id -u)" -gt 0 && test "$$ORPHEUS_UID" -gt 0 || { echo "Run make as a non-root user with a positive ORPHEUS_UID" >&2; exit 1; }
 
 tools:
 	@docker image inspect "$(ORPHEUS_TOOLS_IMAGE)" >/dev/null 2>&1 || $(COMPOSE) build tools
