@@ -139,3 +139,29 @@ func TestExcludedPartReservesAlbumPosition(t *testing.T) {
 		t.Fatal(m, err)
 	}
 }
+func TestPruneProtectsPendingContext(t *testing.T) {
+	q, d := testDialog(t)
+	now := time.Now()
+	ctx := t.Context()
+	for i := int64(1); i <= 600; i++ {
+		if err := Record(ctx, q, &d, 0, db.InsertMessageParams{TelegramMessageID: i, Body: "x", SentAt: now, IsTrigger: i == 500}, false, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(first int64) {
+		t.Helper()
+		if err := Prune(ctx, q, d, 110, now); err != nil {
+			t.Fatal(err)
+		}
+		rows, err := q.NewMessages(ctx, db.NewMessagesParams{DialogID: d.ID, Through: d.LastSeq})
+		if err != nil || len(rows) == 0 || rows[0].Seq != first {
+			t.Fatal(len(rows), err)
+		}
+	}
+	d.PendingOperation = []byte("{}")
+	check(1)
+	d.PendingOperation = nil
+	check(490)
+	d.ProcessedThrough = 500
+	check(591)
+}
