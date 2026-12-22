@@ -284,3 +284,28 @@ func TestPollingRefused(t *testing.T) {
 		}
 	}
 }
+
+func TestDropMigratedCommands(t *testing.T) {
+	w, tg, _ := fixture(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	slow := dialog.Reply{Topic: config.Topic{ChatID: -1}, Text: "slow"}
+	other := dialog.Reply{Topic: config.Topic{ChatID: -2}, Text: "other"}
+	w.outbound.enqueue(ctx, 9, []dialog.Reply{slow, slow})
+	w.scheduleReplies(ctx)
+	tg.expect(t, "slow")
+	w.outbound.enqueue(ctx, 9, []dialog.Reply{other})
+	w.outbound.drop(9, -1)
+	w.scheduleReplies(ctx)
+	tg.expect(t, "other")
+	done := make(chan struct{})
+	go func() { w.group.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("command send still in flight")
+	}
+	if len(w.outbound.replies) != 0 {
+		t.Fatal("stale commands")
+	}
+}

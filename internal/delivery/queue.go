@@ -4,6 +4,7 @@ package delivery
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"github.com/orpheus-agents/orpheus-telegram/internal/config"
 	"github.com/orpheus-agents/orpheus-telegram/internal/store/db"
 	"github.com/orpheus-agents/orpheus-telegram/internal/telegram"
+	"github.com/orpheus-agents/orpheus-telegram/internal/telemetry"
 )
 
 const maxAttempts = 3
@@ -58,6 +60,7 @@ type Sender interface {
 // Telegram HTTP timeout. A crash can duplicate only an unconfirmed part.
 func Dispatch(ctx context.Context, pool *pgxpool.Pool, client Sender, candidate db.Delivery) error {
 	var attempt db.Delivery
+	var workflow string
 	var topic config.Topic
 	err := locked(ctx, pool, candidate, func(q *db.Queries, d db.Dialog, p db.Delivery) error {
 		if p.RetryAt == nil || p.RetryAt.After(time.Now()) || p.Attempts != candidate.Attempts {
@@ -67,6 +70,7 @@ func Dispatch(ctx context.Context, pool *pgxpool.Pool, client Sender, candidate 
 			return finish(ctx, q, p, nil, nil, true)
 		}
 		topic = config.Topic{ChatID: d.ChatID, TopicID: d.TopicID}
+		workflow = d.Workflow
 		attempt = p
 		attempt.Attempts++
 		return q.AttemptPart(ctx, db.AttemptPartParams{BotID: p.BotID, Kind: p.Kind, SourceID: p.SourceID, Part: p.Part, RetryAt: new(time.Now().Add(time.Minute))})
@@ -75,6 +79,20 @@ func Dispatch(ctx context.Context, pool *pgxpool.Pool, client Sender, candidate 
 		return err
 	}
 	id, sendErr := client.Send(ctx, topic, attempt.Body, telegram.SendOptions{Rich: attempt.Rich, ReplyTo: attempt.ReplyTo, Silent: attempt.Kind == "message" && !attempt.IsFinal})
+	log := slog.With("bot_id", attempt.BotID, "chat_id", telemetry.Chat(topic.ChatID), "topic_id", topic.TopicID, "workflow", workflow, "dialog_id", attempt.DialogID, "source_id", uuid.UUID(attempt.SourceID.Bytes), "part", attempt.Part, "attempt", attempt.Attempts)
+	if sendErr == nil {
+		log.InfoContext(ctx, "Telegram send", "result", "sent", "message_id", id)
+	} else {
+		reason := "transport"
+		code := 0
+		if e, ok := errors.AsType[*telegram.APIError](sendErr); ok {
+			reason = "api"
+			code = e.Code
+		} else if errors.Is(sendErr, telegram.ErrWrongDestination) {
+			reason = "wrong_destination"
+		}
+		log.WarnContext(ctx, "Telegram send", "result", "failed", "reason", reason, "code", code)
+	}
 	// Commit the result even when shutdown races a successful send.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()

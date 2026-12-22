@@ -18,6 +18,7 @@ import (
 	"github.com/orpheus-agents/orpheus-telegram/internal/orpheus"
 	"github.com/orpheus-agents/orpheus-telegram/internal/store/db"
 	"github.com/orpheus-agents/orpheus-telegram/internal/telegram"
+	"github.com/orpheus-agents/orpheus-telegram/internal/telemetry"
 )
 
 type transport interface {
@@ -65,6 +66,7 @@ func (w *workers) run(ctx context.Context) error {
 	defer cancel(nil)
 	for id, b := range w.bots {
 		b.inbox.OnStop = w.interrupt
+		b.inbox.OnMigration = w.outbound.drop
 		w.group.Go(func() {
 			if err := w.poll(ctx, id, b); err != nil {
 				cancel(err)
@@ -140,17 +142,20 @@ func (w *workers) schedule(ctx context.Context) error {
 			defer stop()
 			s, err := w.executor(row.BotID).Step(op, row.ID)
 			if err != nil && ctx.Err() == nil {
-				slog.WarnContext(ctx, "Telegram dialog step failed", "dialog", row.ID)
+				slog.WarnContext(ctx, "Telegram dialog step failed", "dialog_id", row.ID)
 			}
 			if s.ID == 0 || op.Err() != nil {
 				return
+			}
+			if err == nil && s.StartedRun {
+				slog.InfoContext(ctx, "Orpheus run accepted", "bot_id", s.BotID, "dialog_id", s.ID, "chat_id", telemetry.Chat(s.ChatID), "topic_id", s.TopicID, "workflow", s.Workflow, "message_id", s.Session.Anchor, "run_id", s.Session.Latest.ID)
 			}
 			if b, ok := w.bots[s.BotID]; ok && err == nil && s.StartedRun && s.Session.Anchor > 0 && b.executor.Policies[s.Workflow].Workflow.RequestReactions {
 				w.group.Go(func() {
 					short, cancel := context.WithTimeout(ctx, 3*time.Second)
 					defer cancel()
 					if err := b.client.React(short, s.ChatID, s.Session.Anchor); err != nil {
-						slog.DebugContext(ctx, "Telegram reaction failed", "dialog", s.ID)
+						slog.DebugContext(ctx, "Telegram reaction failed", "dialog_id", s.ID)
 					}
 				})
 			}
@@ -193,11 +198,12 @@ func (w *workers) watch(ctx, op context.Context, s dialog.State) {
 		session, err := uuid.Parse(sid)
 		if err != nil {
 			w.streams.Delete(s.ID)
-			slog.ErrorContext(ctx, "Invalid stored session ID", "dialog", s.ID)
+			slog.ErrorContext(ctx, "Invalid stored session ID", "dialog_id", s.ID)
 			return
 		}
 		err = x.Core.Watch(stream, session, after, func(e orpheus.Event) error {
 			var active bool
+			var status string
 			err := pgx.BeginFunc(stream, w.pool, func(tx pgx.Tx) error {
 				q := db.New(tx)
 				row, err := q.LockDialogByID(stream, s.ID)
@@ -215,6 +221,7 @@ func (w *workers) watch(ctx, op context.Context, s dialog.State) {
 					return err
 				}
 				active = current.Active()
+				status = current.Session.Latest.Status
 				return nil
 			})
 			if err != nil {
@@ -222,6 +229,7 @@ func (w *workers) watch(ctx, op context.Context, s dialog.State) {
 			}
 			w.notify()
 			if !active {
+				slog.InfoContext(ctx, "Orpheus run finished", "bot_id", s.BotID, "dialog_id", s.ID, "workflow", s.Workflow, "run_id", s.Session.Latest.ID, "result", status)
 				if err := x.Compact(ctx, s.ID); err != nil {
 					return err
 				}
@@ -249,7 +257,7 @@ func (w *workers) watch(ctx, op context.Context, s dialog.State) {
 				w.notify()
 				return
 			}
-			slog.WarnContext(ctx, "Failed to schedule Telegram stream recovery", "dialog", s.ID)
+			slog.WarnContext(ctx, "Failed to schedule Telegram stream recovery", "dialog_id", s.ID)
 			select {
 			case <-ctx.Done():
 				return
