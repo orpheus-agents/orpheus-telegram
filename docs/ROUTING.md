@@ -42,7 +42,10 @@ allow comments from people who have not joined. Set a nonempty list to
 restrict access to specific users.
 
 Only bots listed in `trigger_bot_ids` can invoke the agent in groups.
-The connector's own bot, anonymous admins and channel senders cannot.
+Use `context_bot_ids` for bots whose messages should only supply context.
+Keep the lists disjoint. Other bots are ignored. Neither list allows
+commands, including `/id`. Anonymous admins and channel senders cannot
+invoke the agent or issue commands.
 
 For a forwarded message, check the person who forwarded it. The original
 author grants no permissions.
@@ -58,7 +61,9 @@ the agent. In groups the default is `start_on_mention: true`. Any one of
 these cues in the message or its caption is sufficient.
 
 - Mention the bot by its current Telegram username.
-- Reply to a bot message, including a progress comment.
+- Reply to a bot message, including a progress comment. Starting a reply
+  with another user's mention keeps it in the discussion unless the
+  message also explicitly addresses the bot.
 - Begin the first line with a configured name or a match for the Go
   regular expression in `trigger_name_regex`.
 
@@ -81,3 +86,14 @@ outside a route. Forwarding or editing a message cannot execute a command.
 A reply creates no separate dialog. A reply across topics in the same forum
 uses the destination topic's permissions. A reference to the topic
 creation event alone does not count as a reply to the bot.
+
+A same-topic reply can include the original author, up to 1,024 characters
+of text or caption, and a media description in `reply_context`. The quote
+counts toward the context budget. It never triggers commands, chooses a
+profile, downloads a file or reopens a previous session. External replies
+and nested quotes supply no quoted text.
+
+New batches recheck stored bot messages and quotes against the current
+lists. Removing a bot cannot recall context already submitted to Orpheus.
+Use `/new` to discard the current dialog. Retries of an already dispatched
+request retain its original payload and idempotency key.

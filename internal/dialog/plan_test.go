@@ -174,3 +174,23 @@ func TestPlanExcludesHiddenAlbumParts(t *testing.T) {
 		t.Fatal(b, err)
 	}
 }
+
+func TestRecheckStoredBotContext(t *testing.T) {
+	p := testPolicy(t)
+	p.Workflow.ContextBotIDs = []int64{5}
+	rows := []db.Message{
+		{Seq: 1, Part: 1, IsBot: true, AuthorID: new(int64(4)), Body: "revoked", Attachments: []byte("invalid")},
+		{Seq: 2, Part: 1, IsBot: true, AuthorID: new(int64(5)), Body: "allowed"},
+		{Seq: 3, Part: 1, IsBot: true, Outgoing: true, Body: "previous answer"},
+		{Seq: 4, Part: 1, IsTrigger: true, Body: "request", ReplyContext: []byte(`{"bot_id":4,"text":"revoked"}`)},
+	}
+	s := State{BotID: 9}
+	sub, err := s.prepare(p, conversation.CreateSession, rows, conversation.Batch{First: 4, Through: 4})
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := string(sub.Operation.Body)
+	if strings.Contains(body, "revoked") || !strings.Contains(body, "allowed") || !strings.Contains(body, "previous answer") {
+		t.Fatal(body)
+	}
+}

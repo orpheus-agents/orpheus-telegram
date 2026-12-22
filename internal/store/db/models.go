@@ -69,4 +69,5 @@ type Message struct {
 	ReadyAt           *time.Time
 	Excluded          bool
 	Clarification     []byte
+	ReplyContext      []byte
 }

@@ -115,6 +115,25 @@ func (s State) prepare(p Policy, action conversation.Operation, rows []db.Messag
 	if err != nil {
 		return nil, err
 	}
+	// History can predate the current workflow or the bot allowlists.
+	allowedBot := func(id int64) bool {
+		return slices.Contains(p.Workflow.TriggerBotIDs, id) || slices.Contains(p.Workflow.ContextBotIDs, id)
+	}
+	for i := range rows {
+		m := &rows[i]
+		if m.IsBot && !m.Outgoing && (m.AuthorID == nil || !allowedBot(*m.AuthorID)) {
+			m.Excluded = true
+		}
+		if len(m.ReplyContext) != 0 {
+			var quote telegram.Quote
+			if err := json.Unmarshal(m.ReplyContext, &quote); err != nil {
+				return nil, err
+			}
+			if quote.BotID != 0 && quote.BotID != s.BotID && !allowedBot(quote.BotID) {
+				m.ReplyContext = nil
+			}
+		}
+	}
 	rows, err = conversation.Window(rows, b, p.Workflow.InitialContextTokens)
 	rows = slices.DeleteFunc(rows, func(m db.Message) bool { return m.Excluded })
 	if err != nil {

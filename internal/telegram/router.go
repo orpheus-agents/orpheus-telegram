@@ -25,6 +25,7 @@ const (
 )
 
 type Decision struct {
+	Quote    *Quote
 	Action   Action
 	Topic    config.Topic
 	Sender   config.Sender
@@ -127,9 +128,9 @@ func (r *Router) Decide(m *telego.Message, edited bool) Decision {
 		text, entities = m.Caption, m.CaptionEntities
 	}
 	t := r.triggers[workflow]
-	content := parseContent(text, entities, r.bot.Username, t.names)
+	content := parseContent(text, entities, r.bot, t.names)
 	if content.command != "" && m.ForwardOrigin == nil {
-		if edited {
+		if edited || d.Sender.IsBot || d.Sender.OnBehalfOfChat || d.Sender.ID <= 0 {
 			return Decision{}
 		}
 		cmd, target, addressed := strings.Cut(content.command, "@")
@@ -138,9 +139,6 @@ func (r *Router) Decide(m *telego.Message, edited bool) Decision {
 		}
 		switch cmd {
 		case "/id":
-			if d.Sender.IsBot {
-				return Decision{}
-			}
 		case "/help", "/status", "/stop", "/new":
 			if !allowed {
 				return Decision{}
@@ -154,7 +152,7 @@ func (r *Router) Decide(m *telego.Message, edited bool) Decision {
 	if workflow == "" || m.Animation != nil || m.Sticker != nil || m.VideoNote != nil {
 		return Decision{}
 	}
-	addressed := m.Chat.Type == telego.ChatTypePrivate || content.mention || content.named || replyToBot(m, r.bot.ID)
+	addressed := m.Chat.Type == telego.ChatTypePrivate || content.mention || content.named || !content.other && replyToBot(m, r.bot.ID)
 	if m.Voice != nil {
 		if !edited && allowed && addressed {
 			d.Action = UnsupportedVoice
@@ -165,6 +163,7 @@ func (r *Router) Decide(m *telego.Message, edited bool) Decision {
 	if m.Text == "" && len(m.Photo) == 0 && m.Document == nil && m.Audio == nil && m.Video == nil {
 		return Decision{}
 	}
+	d.Quote = r.quote(m.ReplyToMessage, d.Topic)
 	d.Action = Collect
 	if allowed && (addressed || t.every) {
 		d.Action, d.Tags = Invoke, content.tags
@@ -176,12 +175,13 @@ type content struct {
 	command string
 	named   bool
 	mention bool
+	other   bool
 	tags    []string
 }
 
 // Offsets count UTF-16 code units. Mask quoted and code spans before
 // interpreting entities, independently of their order in the update.
-func parseContent(text string, entities []telego.MessageEntity, username string, names []*regexp.Regexp) content {
+func parseContent(text string, entities []telego.MessageEntity, bot telego.User, names []*regexp.Regexp) content {
 	units := utf16.Encode([]rune(text))
 	blocked := make([]bool, len(units))
 	for _, e := range entities {
@@ -203,9 +203,11 @@ func parseContent(text string, entities []telego.MessageEntity, username string,
 		}
 		value := string(utf16.Decode(units[e.Offset:end]))
 		switch e.Type {
-		case telego.EntityTypeMention:
-			if username != "" && strings.EqualFold(value, "@"+username) {
+		case telego.EntityTypeMention, telego.EntityTypeTextMention:
+			if e.Type == telego.EntityTypeMention && bot.Username != "" && strings.EqualFold(value, "@"+bot.Username) || e.Type == telego.EntityTypeTextMention && e.User != nil && e.User.ID == bot.ID {
 				c.mention = true
+			} else if strings.TrimSpace(string(utf16.Decode(units[:e.Offset]))) == "" {
+				c.other = true
 			}
 		case telego.EntityTypeBotCommand:
 			if e.Offset == 0 {

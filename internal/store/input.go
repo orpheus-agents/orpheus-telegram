@@ -26,7 +26,7 @@ func Record(ctx context.Context, q *db.Queries, d *db.Dialog, frozen int64, m db
 		if err != nil {
 			return err
 		}
-		count, err := q.EditMessage(ctx, db.EditMessageParams{DialogID: d.ID, TelegramMessageID: m.TelegramMessageID, Body: m.Body, Attachments: m.Attachments, IsTrigger: m.IsTrigger, Tags: m.Tags, ReadyAt: old.ReadyAt, FrozenThrough: frozen})
+		count, err := q.EditMessage(ctx, db.EditMessageParams{DialogID: d.ID, TelegramMessageID: m.TelegramMessageID, Body: m.Body, ReplyTo: m.ReplyTo, ReplyContext: m.ReplyContext, Attachments: m.Attachments, IsTrigger: m.IsTrigger, Tags: m.Tags, ReadyAt: old.ReadyAt, FrozenThrough: frozen})
 		if err == nil && count != 0 && (old.IsTrigger || m.IsTrigger) {
 			Wake(d, now)
 		}

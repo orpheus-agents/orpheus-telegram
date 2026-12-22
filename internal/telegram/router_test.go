@@ -216,3 +216,46 @@ func TestNameAlternatives(t *testing.T) {
 		}
 	}
 }
+
+func TestReplyAddressee(t *testing.T) {
+	r := router(t)
+	for _, tc := range []struct {
+		text     string
+		entities []telego.MessageEntity
+		want     Action
+	}{
+		{" @ivan hi", []telego.MessageEntity{entity("mention", 1, 5)}, Collect},
+		{"@ivan @OpsBot", []telego.MessageEntity{entity("mention", 0, 5), entity("mention", 6, 7)}, Invoke},
+		{"thanks @ivan", []telego.MessageEntity{entity("mention", 7, 5)}, Invoke},
+		{"Ivan", []telego.MessageEntity{{Type: "text_mention", Length: 4, User: &telego.User{ID: 5}}}, Collect},
+		{"@ivan", []telego.MessageEntity{entity("mention", 0, 5), entity("code", 0, 5)}, Invoke},
+	} {
+		m := message(tc.text)
+		m.Entities = tc.entities
+		m.ReplyToMessage = &telego.Message{MessageID: 2, Chat: m.Chat, From: &bot, Text: "/new #ops"}
+		if d := r.Decide(m, false); d.Action != tc.want || d.Quote == nil || d.Quote.Text != "/new #ops" || len(d.Tags) > 0 {
+			t.Fatal(tc, d)
+		}
+	}
+}
+
+func TestBotRoles(t *testing.T) {
+	r, err := NewRouter(bot, []config.Workflow{{ID: "test", AllowedChatIDs: []int64{-1}, TriggerBotIDs: []int64{3}, ContextBotIDs: []int64{4}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[int64]Action{3: Invoke, 4: Collect, 5: Ignore} {
+		m := message("check")
+		m.From = &telego.User{ID: id, IsBot: true}
+		if d := r.Decide(m, false); d.Action != want {
+			t.Fatal(id, d)
+		}
+		for _, cmd := range []string{"/id", "/new", "/stop", "/help", "/status"} {
+			m.Text = cmd
+			m.Entities = []telego.MessageEntity{entity("bot_command", 0, len(cmd))}
+			if d := r.Decide(m, false); d.Action != Ignore {
+				t.Fatal(id, d)
+			}
+		}
+	}
+}

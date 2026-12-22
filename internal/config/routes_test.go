@@ -10,7 +10,7 @@ func TestRoutes(t *testing.T) {
 	const alice int64 = 5555555555
 	workflows := []Workflow{
 		{ID: "personal", DirectMessages: true, AllowedUserIDs: []int64{alice}},
-		{ID: "team", DirectMessages: true, AllowedUserIDs: []int64{2}, AllowedChatIDs: []int64{group}, TriggerBotIDs: []int64{5}},
+		{ID: "team", DirectMessages: true, AllowedUserIDs: []int64{2}, AllowedChatIDs: []int64{group}, TriggerBotIDs: []int64{5}, ContextBotIDs: []int64{6}},
 		{ID: "ops", AllowedTopics: []Topic{{group, 42}, {-2, 42}}, AllowedUserIDs: []int64{alice}},
 		{ID: "open", AllowedChatIDs: []int64{-3}},
 	}
@@ -41,11 +41,12 @@ func TestRoutes(t *testing.T) {
 			{"no fallback after denial", "supergroup", Topic{group, 42}, Sender{ID: 2}, "ops", false},
 			{"topic only", "supergroup", Topic{-2, 42}, Sender{ID: alice}, "ops", true},
 			{"no default", "supergroup", Topic{-2, 43}, Sender{ID: alice}, "", false},
+			{"passive bot", "group", Topic{group, 0}, Sender{ID: 6, IsBot: true}, "team", false},
 			{"listed bot", "supergroup", Topic{group, 0}, Sender{ID: 5, IsBot: true}, "team", true},
-			{"bot denied in topic", "supergroup", Topic{group, 42}, Sender{ID: 5, IsBot: true}, "ops", false},
+			{"bot denied in topic", "supergroup", Topic{group, 42}, Sender{ID: 5, IsBot: true}, "", false},
 			{"human using bot id", "group", Topic{group, 0}, Sender{ID: 5}, "team", false},
-			{"own post", "group", Topic{-3, 0}, Sender{ID: 9, IsBot: true}, "open", false},
-			{"unknown bot", "group", Topic{-3, 0}, Sender{ID: 2, IsBot: true}, "open", false},
+			{"own post", "group", Topic{-3, 0}, Sender{ID: 9, IsBot: true}, "", false},
+			{"unknown bot", "group", Topic{-3, 0}, Sender{ID: 2, IsBot: true}, "", false},
 			{"any human sender", "group", Topic{-3, 0}, Sender{ID: 2}, "open", true},
 			{"anonymous", "group", Topic{-3, 0}, Sender{ID: 2, OnBehalfOfChat: true}, "open", false},
 			{"missing author", "group", Topic{-3, 0}, Sender{}, "open", false},
@@ -63,7 +64,7 @@ func TestRoutes(t *testing.T) {
 func TestInvalidRoutes(t *testing.T) {
 	first := Workflow{ID: "first", DirectMessages: true, AllowedUserIDs: []int64{1}, AllowedChatIDs: []int64{-2}, AllowedTopics: []Topic{{-3, 42}}}
 	for _, other := range []Workflow{
-		{}, {ID: "first"},
+		{}, {ID: "first"}, {ID: "other", ContextBotIDs: []int64{9}}, {ID: "other", ContextBotIDs: []int64{-1}}, {ID: "other", ContextBotIDs: []int64{5}, TriggerBotIDs: []int64{5}},
 		{ID: "other", DirectMessages: true, AllowedUserIDs: []int64{2, 1}},
 		{ID: "other", AllowedChatIDs: []int64{-2}},
 		{ID: "other", AllowedTopics: []Topic{{-3, 42}}},

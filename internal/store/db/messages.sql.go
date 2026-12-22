@@ -20,8 +20,8 @@ func (q *Queries) ClearMessages(ctx context.Context, dialogID int64) error {
 }
 
 const editMessage = `-- name: EditMessage :execrows
-UPDATE messages SET body = $3, attachments = $4, is_trigger = $5, tags = $6, ready_at = $7
-WHERE dialog_id = $1 AND telegram_message_id = $2 AND seq > $8
+UPDATE messages SET body = $3, attachments = $4, is_trigger = $5, tags = $6, ready_at = $7, reply_context = $8, reply_to = $9
+WHERE dialog_id = $1 AND telegram_message_id = $2 AND seq > $10
   AND NOT outgoing AND NOT excluded
 `
 
@@ -33,6 +33,8 @@ type EditMessageParams struct {
 	IsTrigger         bool
 	Tags              []string
 	ReadyAt           *time.Time
+	ReplyContext      []byte
+	ReplyTo           *int64
 	FrozenThrough     int64
 }
 
@@ -45,6 +47,8 @@ func (q *Queries) EditMessage(ctx context.Context, arg EditMessageParams) (int64
 		arg.IsTrigger,
 		arg.Tags,
 		arg.ReadyAt,
+		arg.ReplyContext,
+		arg.ReplyTo,
 		arg.FrozenThrough,
 	)
 	if err != nil {
@@ -56,8 +60,8 @@ func (q *Queries) EditMessage(ctx context.Context, arg EditMessageParams) (int64
 const insertMessage = `-- name: InsertMessage :execrows
 INSERT INTO messages (dialog_id, seq, part, telegram_message_id, sent_at, author_id,
     author_name, is_bot, outgoing, body, reply_to, forward_origin, attachments,
-    media_group_id, is_trigger, tags, ready_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
+    media_group_id, is_trigger, tags, ready_at, reply_context)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
 ON CONFLICT (dialog_id, telegram_message_id) DO NOTHING
 `
 
@@ -79,6 +83,7 @@ type InsertMessageParams struct {
 	IsTrigger         bool
 	Tags              []string
 	ReadyAt           *time.Time
+	ReplyContext      []byte
 }
 
 func (q *Queries) InsertMessage(ctx context.Context, arg InsertMessageParams) (int64, error) {
@@ -100,6 +105,7 @@ func (q *Queries) InsertMessage(ctx context.Context, arg InsertMessageParams) (i
 		arg.IsTrigger,
 		arg.Tags,
 		arg.ReadyAt,
+		arg.ReplyContext,
 	)
 	if err != nil {
 		return 0, err
@@ -108,7 +114,7 @@ func (q *Queries) InsertMessage(ctx context.Context, arg InsertMessageParams) (i
 }
 
 const messageByTelegramID = `-- name: MessageByTelegramID :one
-SELECT dialog_id, seq, part, telegram_message_id, sent_at, author_id, author_name, is_bot, outgoing, body, reply_to, forward_origin, attachments, media_group_id, is_trigger, tags, ready_at, excluded, clarification FROM messages WHERE dialog_id = $1 AND telegram_message_id = $2
+SELECT dialog_id, seq, part, telegram_message_id, sent_at, author_id, author_name, is_bot, outgoing, body, reply_to, forward_origin, attachments, media_group_id, is_trigger, tags, ready_at, excluded, clarification, reply_context FROM messages WHERE dialog_id = $1 AND telegram_message_id = $2
 `
 
 type MessageByTelegramIDParams struct {
@@ -139,12 +145,13 @@ func (q *Queries) MessageByTelegramID(ctx context.Context, arg MessageByTelegram
 		&i.ReadyAt,
 		&i.Excluded,
 		&i.Clarification,
+		&i.ReplyContext,
 	)
 	return i, err
 }
 
 const newMessages = `-- name: NewMessages :many
-SELECT dialog_id, seq, part, telegram_message_id, sent_at, author_id, author_name, is_bot, outgoing, body, reply_to, forward_origin, attachments, media_group_id, is_trigger, tags, ready_at, excluded, clarification FROM messages WHERE dialog_id = $1 AND seq > $2
+SELECT dialog_id, seq, part, telegram_message_id, sent_at, author_id, author_name, is_bot, outgoing, body, reply_to, forward_origin, attachments, media_group_id, is_trigger, tags, ready_at, excluded, clarification, reply_context FROM messages WHERE dialog_id = $1 AND seq > $2
   AND seq <= $3 AND NOT outgoing AND NOT excluded ORDER BY seq, part
 `
 
@@ -183,6 +190,7 @@ func (q *Queries) NewMessages(ctx context.Context, arg NewMessagesParams) ([]Mes
 			&i.ReadyAt,
 			&i.Excluded,
 			&i.Clarification,
+			&i.ReplyContext,
 		); err != nil {
 			return nil, err
 		}
@@ -195,7 +203,7 @@ func (q *Queries) NewMessages(ctx context.Context, arg NewMessagesParams) ([]Mes
 }
 
 const recentMessages = `-- name: RecentMessages :many
-SELECT dialog_id, seq, part, telegram_message_id, sent_at, author_id, author_name, is_bot, outgoing, body, reply_to, forward_origin, attachments, media_group_id, is_trigger, tags, ready_at, excluded, clarification FROM messages WHERE dialog_id = $1 AND seq <= $2 AND NOT excluded
+SELECT dialog_id, seq, part, telegram_message_id, sent_at, author_id, author_name, is_bot, outgoing, body, reply_to, forward_origin, attachments, media_group_id, is_trigger, tags, ready_at, excluded, clarification, reply_context FROM messages WHERE dialog_id = $1 AND seq <= $2 AND NOT excluded
 ORDER BY seq DESC, part DESC LIMIT 256
 `
 
@@ -233,6 +241,7 @@ func (q *Queries) RecentMessages(ctx context.Context, arg RecentMessagesParams) 
 			&i.ReadyAt,
 			&i.Excluded,
 			&i.Clarification,
+			&i.ReplyContext,
 		); err != nil {
 			return nil, err
 		}
