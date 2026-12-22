@@ -2,7 +2,8 @@
 
 A workflow is a Markdown file with YAML front matter. The body supplies
 the agent instructions. Keep tokens out of these files. Set
-`telegram.token_env` to the name of the variable holding the token.
+`telegram.token_env` to the name of the variable holding the token. Optionally set a positive
+`telegram.bot_id` to reject a token that belongs to a different bot.
 
 ```markdown
 ---

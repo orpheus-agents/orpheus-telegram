@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"log/slog"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/orpheus-agents/orpheus-telegram/internal/agentbox"
@@ -51,6 +52,7 @@ func prepare(ctx context.Context, p config.Process, catalog *localize.Catalog, p
 	}
 	bots, err := telegram.Connect(ctx, p)
 	if err != nil {
+		slog.ErrorContext(ctx, "Telegram configuration failed", "reason", err.Error())
 		return nil, err
 	}
 	w := &workers{pool: pool, bots: make(map[int64]bot), wake: make(chan struct{}, 1), orphan: &dialog.Executor{DB: pool, Core: core, Catalog: catalog}}

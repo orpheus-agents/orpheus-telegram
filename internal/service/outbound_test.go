@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -176,7 +177,7 @@ func TestBacklogDoesNotBlockReset(t *testing.T) {
 	w.outbound.enqueue(ctx, 9, []dialog.Reply{{Topic: config.Topic{ChatID: 7}, Text: "slow"}})
 	w.scheduleReplies(ctx)
 	tg.expect(t, "slow")
-	w.group.Go(func() { w.poll(ctx, 9, b) })
+	w.group.Go(func() { _ = w.poll(ctx, 9, b) })
 	select {
 	case id := <-reset:
 		if id != rows[1].ID {
@@ -220,5 +221,34 @@ func TestMissingSessionOnStream(t *testing.T) {
 	got, err := x.Step(ctx, s.ID)
 	if err != nil || got.Active() || got.Session.SandboxState != "unavailable" {
 		t.Fatal(got.Session, err)
+	}
+}
+
+type refusedBot struct {
+	*blockedBot
+	code int
+}
+
+func (b refusedBot) Poll(_ context.Context, c telegram.Cursor) ([]telego.Update, telegram.Cursor, error) {
+	return nil, c, &telegram.APIError{Code: b.code}
+}
+func TestPollingRefused(t *testing.T) {
+	for _, code := range []int{401, 403, 409} {
+		w, tg, _ := fixture(t)
+		ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
+		b := w.bots[9]
+		b.client = refusedBot{tg, code}
+		var err error
+		b.inbox, err = dialog.NewInbox(w.pool, telego.User{ID: 9, Username: "OpsBot"}, nil, b.executor.Catalog)
+		if err != nil {
+			cancel()
+			t.Fatal(err)
+		}
+		w.bots[9] = b
+		err = w.run(ctx)
+		cancel()
+		if e, ok := errors.AsType[*telegram.APIError](err); !ok || e.Code != code {
+			t.Fatal(code, err)
+		}
 	}
 }

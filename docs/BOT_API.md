@@ -26,3 +26,11 @@ replies per destination across 128 waiting destinations. Excess replies
 are dropped with a warning. A confirmed 429 waits for at least
 `retry_after`, with three attempts in total. Restarting loses unsent
 command replies. Agent answers use the durable PostgreSQL queue.
+
+## Polling conflicts
+
+Both `validate` and `serve` check each workflow's optional `telegram.bot_id`
+against `getMe` and call `getWebhookInfo` once per bot before recovery.
+Remove any active webhook before switching to polling. The connector
+never changes it. A 401, 403 or 409 during polling stops the process.
+Check the token, webhook and other pollers before restarting.
