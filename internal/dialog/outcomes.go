@@ -16,6 +16,7 @@ import (
 )
 
 type followUp struct {
+	Ready bool
 	conversation.Clarification
 	From  int64
 	Batch conversation.Batch
@@ -46,6 +47,9 @@ func (s *State) reject(ctx context.Context, q *db.Queries, c *localize.Catalog, 
 	if err := q.ExcludeRequests(ctx, db.ExcludeRequestsParams{DialogID: s.ID, FirstSeq: b.First, LastSeq: b.Through}); err != nil {
 		return err
 	}
+	if err := s.clearTransfer(ctx, q, b); err != nil {
+		return err
+	}
 	if err := s.notice(ctx, q, c, key, "rejection", id); err != nil {
 		return err
 	}
@@ -62,9 +66,12 @@ func (s *State) Accepted(ctx context.Context, q *db.Queries, key uuid.UUID, a ap
 	if sub == nil || sub.Operation.Key != key {
 		return nil
 	}
+	if err := s.clearTransfer(ctx, q, sub.Batch); err != nil {
+		return err
+	}
 	switch {
 	case sub.Operation.RunID != uuid.Nil:
-		f := followUp{MessageID: a.MessageID.String(), RunID: a.RunID.String(), From: sub.From, Batch: sub.Batch}
+		f := followUp{Transferred: sub.Transfer, MessageID: a.MessageID.String(), RunID: a.RunID.String(), From: sub.From, Batch: sub.Batch}
 		if err := s.track(ctx, q, sub.From, &f); err != nil {
 			return err
 		}

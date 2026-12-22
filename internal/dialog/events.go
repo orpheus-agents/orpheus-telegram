@@ -1,0 +1,159 @@
+package dialog
+
+import (
+	"context"
+	"errors"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/orpheus-agents/orpheus-telegram/internal/conversation"
+	"github.com/orpheus-agents/orpheus-telegram/internal/delivery"
+	"github.com/orpheus-agents/orpheus-telegram/internal/localize"
+	"github.com/orpheus-agents/orpheus-telegram/internal/orpheus"
+	"github.com/orpheus-agents/orpheus-telegram/internal/store"
+	"github.com/orpheus-agents/orpheus-telegram/internal/store/db"
+	api "github.com/orpheus-agents/orpheus/client"
+)
+
+var ErrReconnect = errors.New("resume from the committed dialog cursor")
+
+// Apply runs under the same lock as acceptance. If a clarification event
+// beats its POST response the stream will resume after its ID is known.
+func (s *State) Apply(ctx context.Context, q *db.Queries, p Policy, c *localize.Catalog, sid string, e orpheus.Event) error {
+	if s.Session.ID != sid || s.Submit != nil {
+		return ErrReconnect
+	}
+	seq, err := strconv.ParseUint(e.ID, 10, 63)
+	if err != nil {
+		return err
+	}
+	if s.EventCursor != nil {
+		prev, err := strconv.ParseUint(*s.EventCursor, 10, 63)
+		if err != nil {
+			return err
+		}
+		if seq <= prev {
+			return nil
+		}
+	}
+	switch {
+	case e.Run != nil && e.Run.ID.String() == s.Session.Latest.ID:
+		if err := s.runEvent(ctx, q, c, e.Run); err != nil {
+			return err
+		}
+	case e.Sandbox != nil:
+		s.Session.SandboxState = string(e.Sandbox.State)
+		if e.Sandbox.ID != nil {
+			s.Session.SandboxID = *e.Sandbox.ID
+		}
+		if e.Sandbox.Workspace != nil {
+			s.Session.Workspace = *e.Sandbox.Workspace
+		}
+	case e.Message != nil && e.Message.RunID.String() == s.Session.Latest.ID:
+		m := e.Message
+		if m.Role == api.Assistant && m.Kind != nil && strings.TrimSpace(m.Text) != "" {
+			final := *m.Kind == api.Answer
+			if final || *m.Kind == api.Progress && p.Workflow.SendCommentary {
+				if err := delivery.Stage(ctx, q, s.Dialog, "message", m.ID, strings.ReplaceAll(m.Text, "\x00", "�"), final); err != nil {
+					return err
+				}
+				s.Session.Answered = s.Session.Answered || final
+			}
+		} else if m.Role == api.User && m.DeliveryStatus != nil {
+			if err := s.deliveryEvent(ctx, q, m); err != nil {
+				return err
+			}
+		}
+	}
+	s.EventCursor = &e.ID
+	return s.Save(ctx, q)
+}
+
+func (s *State) runEvent(ctx context.Context, q *db.Queries, c *localize.Catalog, r *api.Run) error {
+	run := conversation.Run{ID: r.ID.String(), Status: string(r.Status)}
+	if r.StopReason != nil {
+		run.StopReason = string(*r.StopReason)
+	}
+	if r.Error != nil {
+		run.ErrorCode = r.Error.Code
+	}
+	s.Session.TotalTokens += r.Usage.TotalTokens - s.Session.RunTokens
+	s.Session.RunTokens = r.Usage.TotalTokens
+	s.Session.Latest = run
+	store.Wake(&s.Dialog, time.Now())
+	if s.Active() {
+		return nil
+	}
+	if r.FinalMessage != nil && strings.TrimSpace(r.FinalMessage.Text) != "" && !s.Session.Answered {
+		if err := delivery.Stage(ctx, q, s.Dialog, "message", r.FinalMessage.ID, strings.ReplaceAll(r.FinalMessage.Text, "\x00", "�"), true); err != nil {
+			return err
+		}
+		s.Session.Answered = true
+	}
+	var key localize.Key
+	switch {
+	case s.Cancel != nil:
+		s.Cancel = nil
+	case run.StopReason == "token_limit":
+		key = localize.BudgetExceeded
+	case run.ErrorCode == "context_lost" || run.ErrorCode == "sandbox_lost":
+		key = localize.SessionLost
+	case r.Status == api.RunStatusFailed && !s.Session.Answered:
+		key = localize.RunFailed
+	}
+	if err := s.notice(ctx, q, c, key, "run_status", r.ID); err != nil {
+		return err
+	}
+	pending, err := s.pending(ctx, q)
+	if err != nil {
+		return err
+	}
+	for _, f := range pending {
+		if f.Ready {
+			continue
+		}
+		if f.CanTransfer(run) {
+			f.Ready = true
+			if err := s.track(ctx, q, f.From, &f); err != nil {
+				return err
+			}
+			continue
+		}
+		if !f.Withdrawn && f.Delivery != "delivered" && run.Status != "cancelled" {
+			id, err := uuid.Parse(f.MessageID)
+			if err != nil {
+				return err
+			}
+			if err := s.notice(ctx, q, c, localize.Undelivered, "rejection", id); err != nil {
+				return err
+			}
+		}
+		if err := s.track(ctx, q, f.From, nil); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s State) deliveryEvent(ctx context.Context, q *db.Queries, m *api.Message) error {
+	pending, err := s.pending(ctx, q)
+	if err != nil {
+		return err
+	}
+	for _, f := range pending {
+		if f.MessageID != m.ID.String() || f.RunID != m.RunID.String() {
+			continue
+		}
+		if *m.DeliveryStatus == api.MessageDeliveryStatusDelivered {
+			return s.track(ctx, q, f.From, nil)
+		}
+		f.Delivery = string(*m.DeliveryStatus)
+		if m.Error != nil {
+			f.ErrorCode = m.Error.Code
+		}
+		return s.track(ctx, q, f.From, &f)
+	}
+	return nil
+}

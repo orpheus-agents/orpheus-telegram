@@ -48,6 +48,9 @@ func (s *State) Plan(ctx context.Context, q *db.Queries, p Policy, now time.Time
 		return conversation.Batch{}, nil
 	}
 	s.NextActionAt = nil
+	if b, err := s.transfer(ctx, q, p); err != nil || b.First != 0 {
+		return b, err
+	}
 	rows, err := q.TriggerPage(ctx, db.TriggerPageParams{DialogID: s.ID, ProcessedThrough: s.ProcessedThrough})
 	if err != nil {
 		return conversation.Batch{}, err
