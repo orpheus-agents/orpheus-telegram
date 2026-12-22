@@ -14,7 +14,10 @@ import (
 	"github.com/orpheus-agents/orpheus-telegram/internal/config"
 )
 
-type Client struct{ bot *telego.Bot }
+type Client struct {
+	bot  *telego.Bot
+	http *http.Client
+}
 
 func NewClient(token, proxy string) (*Client, error) {
 	return newClient(token, proxy, "https://api.telegram.org")
@@ -41,7 +44,7 @@ func newClient(token, proxy, server string) (*Client, error) {
 	if err != nil {
 		return nil, errors.New("invalid Telegram bot configuration")
 	}
-	return &Client{bot: bot}, nil
+	return &Client{bot: bot, http: httpClient}, nil
 }
 
 // APIError retains only fields needed to decide whether to retry a request.
