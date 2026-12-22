@@ -226,10 +226,23 @@ func TestMissingSessionOnStream(t *testing.T) {
 
 type refusedBot struct {
 	*blockedBot
-	code int
+	code    int
+	started chan struct{}
+	stopped chan error
 }
 
-func (b refusedBot) Poll(_ context.Context, c telegram.Cursor) ([]telego.Update, telegram.Cursor, error) {
+func (b refusedBot) Poll(ctx context.Context, c telegram.Cursor) ([]telego.Update, telegram.Cursor, error) {
+	if b.code == 0 {
+		close(b.started)
+		<-ctx.Done()
+		b.stopped <- ctx.Err()
+		return nil, c, ctx.Err()
+	}
+	select {
+	case <-b.started:
+	case <-ctx.Done():
+		return nil, c, ctx.Err()
+	}
 	return nil, c, &telegram.APIError{Code: b.code}
 }
 func TestPollingRefused(t *testing.T) {
@@ -237,7 +250,17 @@ func TestPollingRefused(t *testing.T) {
 		w, tg, _ := fixture(t)
 		ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
 		b := w.bots[9]
-		b.client = refusedBot{tg, code}
+		started, stopped := make(chan struct{}), make(chan error, 1)
+		b.client = refusedBot{tg, code, started, stopped}
+		peer := b
+		peer.client = refusedBot{tg, 0, started, stopped}
+		inbox, e := dialog.NewInbox(w.pool, telego.User{ID: 10, Username: "OtherBot"}, nil, b.executor.Catalog)
+		if e != nil {
+			cancel()
+			t.Fatal(e)
+		}
+		peer.inbox = inbox
+		w.bots[10] = peer
 		var err error
 		b.inbox, err = dialog.NewInbox(w.pool, telego.User{ID: 9, Username: "OpsBot"}, nil, b.executor.Catalog)
 		if err != nil {
@@ -246,7 +269,16 @@ func TestPollingRefused(t *testing.T) {
 		}
 		w.bots[9] = b
 		err = w.run(ctx)
+		beforeDeadline := ctx.Err() == nil
 		cancel()
+		select {
+		case stoppedErr := <-stopped:
+			if !beforeDeadline || !errors.Is(stoppedErr, context.Canceled) {
+				t.Fatal(stoppedErr)
+			}
+		default:
+			t.Fatal("peer poller did not stop")
+		}
 		if e, ok := errors.AsType[*telegram.APIError](err); !ok || e.Code != code {
 			t.Fatal(code, err)
 		}

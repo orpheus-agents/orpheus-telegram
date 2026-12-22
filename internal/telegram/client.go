@@ -2,6 +2,7 @@ package telegram
 
 import (
 	"context"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"net/http"
@@ -40,7 +41,7 @@ func newClient(token, proxy, server string) (*Client, error) {
 		}
 	}
 	httpClient := &http.Client{Timeout: requestTimeout, Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	bot, err := telego.NewBot(token, telego.WithHTTPClient(httpClient), telego.WithAPIServer(server), telego.WithDiscardLogger())
+	bot, err := telego.NewBot(token, telego.WithAPICaller(checkedCaller{ta.HTTPCaller{Client: httpClient}}), telego.WithAPIServer(server), telego.WithDiscardLogger())
 	if err != nil {
 		return nil, errors.New("invalid Telegram bot configuration")
 	}
@@ -158,4 +159,21 @@ func (c Cursor) OffsetAt(at time.Time) int64 {
 		return c.Offset
 	}
 	return 0
+}
+
+// Telego decodes an absent or null webhook URL as an empty string.
+// Require explicit confirmation before allowing a poller to take over.
+type checkedCaller struct{ ta.HTTPCaller }
+
+func (c checkedCaller) Call(ctx context.Context, url string, data *ta.RequestData) (*ta.Response, error) {
+	r, err := c.HTTPCaller.Call(ctx, url, data)
+	if err == nil && r.Ok && strings.HasSuffix(url, "/getWebhookInfo") {
+		var info struct {
+			URL *string `json:"url"`
+		}
+		if json.Unmarshal(r.Result, &info) != nil || info.URL == nil {
+			return nil, errors.New("missing webhook URL")
+		}
+	}
+	return r, err
 }

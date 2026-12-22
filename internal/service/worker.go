@@ -102,7 +102,6 @@ func (w *workers) poll(ctx context.Context, id int64, b bot) error {
 			}
 		}
 		if err != nil && ctx.Err() == nil {
-
 			delay := time.Second
 			if e, ok := errors.AsType[*telegram.APIError](err); ok {
 				switch e.Code {

@@ -71,7 +71,7 @@ func TestMissingToken(t *testing.T) {
 }
 
 func TestWebhookRejected(t *testing.T) {
-	for _, reply := range []string{`{"ok":true,"result":{"url":"https://example.com/secret"}}`, `{"ok":false,"error_code":401,"description":"secret"}`, `{"ok":true,"result":null}`} {
+	for _, reply := range []string{`{"ok":true,"result":{"url":"https://example.com/secret"}}`, `{"ok":false,"error_code":401,"description":"secret"}`, `{"ok":true,"result":null}`, `{"ok":true,"result":{}}`, `{"ok":true,"result":{"url":null}}`, `{"ok":true,"result":{"url":42}}`} {
 		c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
 			if strings.HasSuffix(r.URL.Path, "/getMe") {
 				_, _ = fmt.Fprint(w, `{"ok":true,"result":{"id":12,"is_bot":true,"username":"OpsBot"}}`)
