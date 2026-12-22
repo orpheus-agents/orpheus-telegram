@@ -36,6 +36,9 @@ func Record(ctx context.Context, q *db.Queries, d *db.Dialog, frozen int64, m db
 	if m.MediaGroupID != nil {
 		tail, err := q.AlbumTail(ctx, db.AlbumTailParams{DialogID: d.ID, MediaGroupID: m.MediaGroupID, FrozenThrough: frozen})
 		if err == nil {
+			if tail.Withdrawn {
+				return nil
+			}
 			m.Seq, m.Part = tail.Seq, tail.Part+1
 		} else if !errors.Is(err, pgx.ErrNoRows) {
 			return err

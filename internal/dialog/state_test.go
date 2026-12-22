@@ -33,7 +33,12 @@ func database(t *testing.T) *pgxpool.Pool {
 func TestStopAndReset(t *testing.T) {
 	pool := database(t)
 	ctx := t.Context()
-	q := db.New(pool)
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	q := db.New(tx)
 	if err := q.EnsureBot(ctx, 9); err != nil {
 		t.Fatal(err)
 	}
@@ -82,6 +87,21 @@ func TestStopAndReset(t *testing.T) {
 	if err != nil || len(rows) != 2 || rows[0].Seq != 2 {
 		t.Fatal(rows, err)
 	}
+	savepoint, err := tx.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Stop(ctx, db.New(savepoint), true, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := savepoint.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	s = load()
+	rows, err = q.RecentMessages(ctx, db.RecentMessagesParams{DialogID: s.ID, Through: 3})
+	if err != nil || len(rows) != 2 || s.Generation != 1 {
+		t.Fatal(err, s.Generation, len(rows))
+	}
 	for range 2 {
 		if key, err := s.Stop(ctx, q, true, now); err != nil || key != localize.NewDialog {
 			t.Fatal(key, err)
@@ -105,6 +125,12 @@ func TestStopAndReset(t *testing.T) {
 		t.Fatal(err)
 	}
 	s = load()
+	prepared := s.Submit
+	if _, err := s.Stop(ctx, q, true, now); err != nil || s.Cancel != nil {
+		t.Fatal(err, s.Cancel)
+	}
+	s.Submit = prepared
+	s.Submit.Started = true
 	if s.FrozenThrough() != 2 {
 		t.Fatal(s)
 	}
@@ -117,5 +143,42 @@ func TestStopAndReset(t *testing.T) {
 	s = load()
 	if s.Submit != nil || s.Cancel == nil || s.Cancel.Operation.Key != key || len(s.Cancel.Operation.Body) > 0 || s.NextActionAt == nil {
 		t.Fatal(s)
+	}
+}
+
+func TestStopWithdrawsOpenAlbum(t *testing.T) {
+	ctx := t.Context()
+	pool := database(t)
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	q := db.New(tx)
+	if err := q.EnsureBot(ctx, 9); err != nil {
+		t.Fatal(err)
+	}
+	if err := q.EnsureDialog(ctx, db.EnsureDialogParams{BotID: 9, ChatID: -1, Workflow: "ops"}); err != nil {
+		t.Fatal(err)
+	}
+	d, err := q.LockDialog(ctx, db.LockDialogParams{BotID: 9, ChatID: -1, Workflow: "ops"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := State{Dialog: d}
+	now := time.Now()
+	for id := int64(1); id <= 2; id++ {
+		if id == 2 {
+			if _, err := s.Stop(ctx, q, false, now); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := store.Record(ctx, q, &s.Dialog, 0, db.InsertMessageParams{TelegramMessageID: id, MediaGroupID: new("A"), IsTrigger: true, SentAt: now}, false, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows, err := q.NewMessages(ctx, db.NewMessagesParams{DialogID: d.ID, Through: s.LastSeq})
+	if err != nil || len(rows) != 0 || s.NextActionAt != nil {
+		t.Fatal(err, rows)
 	}
 }

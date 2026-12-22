@@ -32,6 +32,7 @@ type Snapshot struct {
 }
 
 type Submission struct {
+	Started   bool
 	Operation orpheus.Operation
 	Batch     conversation.Batch
 	Target    config.TagTarget
@@ -116,7 +117,7 @@ func (s *State) Stop(ctx context.Context, q *db.Queries, reset bool, now time.Ti
 		if s.Cancel == nil {
 			s.Cancel = &Cancellation{Operation: orpheus.Operation{SessionID: sid, RunID: rid}}
 		}
-	} else if s.Submit != nil && s.Cancel == nil {
+	} else if s.Submit != nil && s.Submit.Started && s.Cancel == nil {
 		op := s.Submit.Operation
 		op.Body = nil
 		s.Cancel = &Cancellation{Operation: op}

@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/orpheus-agents/orpheus-telegram/internal/orpheus"
+	api "github.com/orpheus-agents/orpheus/client"
 )
 
 func TestCancelPaths(t *testing.T) {
@@ -16,6 +17,7 @@ func TestCancelPaths(t *testing.T) {
 		name string
 		want []string
 	}{
+		{"immediate", []string{"POST"}},
 		{"known", []string{"POST", "GET"}},
 		{"missing", []string{"GET", "GET"}},
 		{"late", []string{"GET", "GET", "POST", "GET"}},
@@ -38,6 +40,10 @@ func TestCancelPaths(t *testing.T) {
 						_, _ = fmt.Fprint(w, `{"items":[],"next_cursor":null}`)
 					}
 				case run + "/cancel":
+					if tc.name == "immediate" {
+						_, _ = fmt.Fprintf(w, `{"run_id":"%s","status":"cancelled"}`, rid)
+						return
+					}
 					if tc.name == "finalizing" {
 						w.WriteHeader(http.StatusConflict)
 						_, _ = fmt.Fprint(w, `{"error":{"code":"run_not_cancellable"}}`)
@@ -56,17 +62,26 @@ func TestCancelPaths(t *testing.T) {
 				t.Fatal(err)
 			}
 			c := &Cancellation{Operation: orpheus.Operation{ExternalKey: "prior", Key: key}}
-			if tc.name == "known" || tc.name == "finalizing" {
+			if tc.name == "immediate" || tc.name == "known" || tc.name == "finalizing" {
 				c.Operation.SessionID, c.Operation.RunID = sid, rid
 			}
+			s := State{Cancel: c}
+			s.Session.Latest.ID = rid.String()
+			s.Session.Latest.Status = "running"
+			var terminalStatus api.RunStatus
 			for range 4 {
-				c, err = c.Advance(t.Context(), client)
+				prior := *c
+				c, terminalStatus, err = c.Advance(t.Context(), client)
+				s.FinishCancellation(prior, c, terminalStatus)
 				if err != nil {
 					t.Fatal(err)
 				}
 				if c == nil {
 					break
 				}
+			}
+			if tc.name != "missing" && (s.Active() || terminalStatus != api.RunStatusCancelled) {
+				t.Fatal(s.Session.Latest, terminalStatus)
 			}
 			var got []string
 			for len(calls) > 0 {
