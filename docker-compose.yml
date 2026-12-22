@@ -13,6 +13,19 @@ services:
       - .:/app
       - go-mod:/go/pkg/mod
       - tools-cache:/home/orpheus/.cache
+  test-db:
+    image: postgres:16.10
+    profiles: [test]
+    environment:
+      POSTGRES_DB: telegram_test
+      POSTGRES_USER: tester
+      POSTGRES_PASSWORD: localtest
+    tmpfs: [/var/lib/postgresql/data]
+    healthcheck:
+      test: [CMD-SHELL, pg_isready -h 127.0.0.1 -U tester -d telegram_test]
+      interval: 1s
+      timeout: 5s
+      retries: 20
 volumes:
   go-mod:
     name: ${COMPOSE_PROJECT_NAME}_go-mod-${ORPHEUS_UID:-1000}-${ORPHEUS_GID:-1000}
