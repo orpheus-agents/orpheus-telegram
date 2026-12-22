@@ -30,3 +30,12 @@ UPDATE dialogs SET last_seq = last_seq + 1 WHERE id = $1;
 -- name: DiscardProgress :exec
 DELETE FROM deliveries WHERE dialog_id = $1 AND generation = $2
  AND kind = 'message' AND NOT is_final AND telegram_message_id IS NULL AND NOT failed;
+
+-- name: DiscardStaleProgress :exec
+-- Old versions could commit a terminal event without retiring progress.
+-- Recovery runs before any poller or sender starts.
+DELETE FROM deliveries p USING dialogs d
+WHERE p.dialog_id = d.id AND p.generation = d.generation
+  AND p.kind = 'message' AND NOT p.is_final AND p.telegram_message_id IS NULL AND NOT p.failed
+  AND (d.pending_cancel IS NOT NULL OR d.session_state ->> 'Answered' = 'true'
+       OR COALESCE(d.session_state #>> '{Latest,Status}', '') IN ('', 'completed', 'failed', 'cancelled'));

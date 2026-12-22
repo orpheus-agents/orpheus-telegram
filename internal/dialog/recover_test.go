@@ -6,6 +6,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/orpheus-agents/orpheus-telegram/internal/config"
 	"github.com/orpheus-agents/orpheus-telegram/internal/conversation"
+	"github.com/orpheus-agents/orpheus-telegram/internal/delivery"
 	"github.com/orpheus-agents/orpheus-telegram/internal/store/db"
 )
 
@@ -63,6 +64,42 @@ func TestRecover(t *testing.T) {
 		s, err := Load(d)
 		if err != nil || (s.Cancel != nil) != (i == 1) || s.Active() != (i == 0) {
 			t.Fatal(i, err)
+		}
+	}
+}
+
+func TestRecoverOldProgress(t *testing.T) {
+	for _, tc := range []struct {
+		status   string
+		answered bool
+		want     int
+	}{{"completed", false, 1}, {"running", true, 1}, {"running", false, 2}} {
+		ctx := t.Context()
+		pool := database(t)
+		q, s, _ := queuedPool(t, pool)
+		s.Session.Latest = conversation.Run{ID: uuid.NewString(), Status: tc.status}
+		s.Session.Answered = tc.answered
+		if err := s.Save(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+		for _, final := range []bool{false, true} {
+			if err := delivery.Stage(ctx, q, s.Dialog, "message", uuid.New(), "test", final); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := pool.Exec(ctx, "UPDATE deliveries SET attempts=1 WHERE NOT is_final"); err != nil {
+			t.Fatal(err)
+		}
+		routes, err := config.NewRoutes(9, []config.Workflow{{ID: "ops", AllowedChatIDs: []int64{-1}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		x := &Executor{DB: pool, Routes: routes, Capacity: &Capacity{}}
+		if err := Recover(ctx, pool, func(int64) *Executor { return x }); err != nil {
+			t.Fatal(err)
+		}
+		if parts, err := q.DueParts(ctx, 10); err != nil || len(parts) != tc.want || tc.want == 1 && !parts[0].IsFinal {
+			t.Fatal(tc, parts, err)
 		}
 	}
 }

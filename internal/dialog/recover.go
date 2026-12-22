@@ -17,6 +17,9 @@ import (
 // A removed bot uses an executor with no routes, for cancellation only.
 func Recover(ctx context.Context, pool *pgxpool.Pool, executor func(int64) *Executor) error {
 	q := db.New(pool)
+	if err := q.DiscardStaleProgress(ctx); err != nil {
+		return err
+	}
 	var after int64
 	for {
 		rows, err := q.RecoveryPage(ctx, after)

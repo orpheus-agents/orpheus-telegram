@@ -213,7 +213,7 @@ func TestReceiptDestination(t *testing.T) {
 		chat, thread int64
 		topic, match bool
 	}{
-		{8, 0, false, false}, {7, 11, true, false}, {7, 12, true, true}, {7, 0, true, false}, {-5, 33, false, true},
+		{8, 12, true, false}, {8, 0, false, false}, {7, 11, true, false}, {7, 12, true, true}, {7, 0, true, false}, {-5, 33, false, true},
 	} {
 		c := testClient(t, func(w http.ResponseWriter, _ *http.Request) {
 			_, _ = fmt.Fprintf(w, `{"ok":true,"result":{"message_id":77,"chat":{"id":%d},"is_topic_message":%t,"message_thread_id":%d}}`, tc.chat, tc.topic, tc.thread)
@@ -224,7 +224,7 @@ func TestReceiptDestination(t *testing.T) {
 		}
 		for _, rich := range []bool{false, true} {
 			id, err := c.Send(t.Context(), dest, "ok", SendOptions{Rich: rich})
-			if tc.match && (err != nil || id != 77) || !tc.match && !errors.Is(err, ErrWrongDestination) {
+			if tc.match && (err != nil || id != 77) || !tc.match && (id != 0 || !errors.Is(err, ErrWrongDestination)) {
 				t.Fatal(tc, id, err)
 			}
 		}

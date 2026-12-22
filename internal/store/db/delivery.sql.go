@@ -83,6 +83,21 @@ func (q *Queries) DiscardProgress(ctx context.Context, arg DiscardProgressParams
 	return err
 }
 
+const discardStaleProgress = `-- name: DiscardStaleProgress :exec
+DELETE FROM deliveries p USING dialogs d
+WHERE p.dialog_id = d.id AND p.generation = d.generation
+  AND p.kind = 'message' AND NOT p.is_final AND p.telegram_message_id IS NULL AND NOT p.failed
+  AND (d.pending_cancel IS NOT NULL OR d.session_state ->> 'Answered' = 'true'
+       OR COALESCE(d.session_state #>> '{Latest,Status}', '') IN ('', 'completed', 'failed', 'cancelled'))
+`
+
+// Old versions could commit a terminal event without retiring progress.
+// Recovery runs before any poller or sender starts.
+func (q *Queries) DiscardStaleProgress(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, discardStaleProgress)
+	return err
+}
+
 const dueParts = `-- name: DueParts :many
 SELECT p.bot_id, p.dialog_id, p.generation, p.kind, p.source_id, p.part, p.body, p.rich, p.is_final, p.attempts, p.retry_at, p.telegram_message_id, p.failed FROM deliveries p
 JOIN dialogs d ON d.id = p.dialog_id AND d.generation = p.generation

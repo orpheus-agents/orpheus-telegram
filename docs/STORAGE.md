@@ -79,3 +79,10 @@ Keep all parts of a delivery while any part has a scheduled retry.
 
 Discarding unsent commentary uses the existing `deliveries_dialog` index
 on the dialog and generation. Published receipts stay in place.
+
+On upgrade, recovery removes pending comments for answered, stopped or
+inactive dialogs before starting senders. It keeps active commentary,
+sent receipts, pending answers and notices for retained routes. This
+also covers retries scheduled by older versions whose terminal events
+will never replay. New events enforce the same rule under the dialog
+lock. Dispatch checks every receipt, including sends queued before upgrade.
