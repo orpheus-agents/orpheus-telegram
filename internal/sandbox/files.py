@@ -5,6 +5,7 @@ import os
 import re
 import secrets
 import signal
+import struct
 import sys
 import time
 import urllib.parse
@@ -69,9 +70,9 @@ class Telegram:
         if info.get("file_size", 0) > limit:
             raise TooLarge()
         path = info["file_path"]
-        if not re.fullmatch(r"[a-zA-Z0-9_./-]+", path) or ".." in path.split("/"):
+        if "\\" in path or any(part in ("", ".", "..") for part in path.split("/")):
             raise ValueError()
-        url = self.base + "/file/bot" + self.token + "/" + path
+        url = self.base + "/file/bot" + self.token + "/" + urllib.parse.quote(path, safe="/")
         with self.http.open(url, timeout=30) as response:
             if response.status != 200:
                 raise ValueError()
@@ -129,14 +130,39 @@ def names(item):
     return key, key + ext
 
 
+class Import:
+    """Receive one signed length followed by that many bytes per file."""
+
+    def download(self, item, output, limit):
+        stream = sys.stdin.buffer
+        length, = struct.unpack(">q", stream.read(8))
+        if length == -1:
+            raise TooLarge()
+        if length == -2:
+            raise FileNotFoundError()
+        if length < 0 or length > limit or item["size"] and item["size"] != length:
+            raise ValueError()
+        left = length
+        while left > 0:
+            chunk = stream.read(min(left, 65536))
+            if not chunk:
+                raise EOFError()
+            left -= output.write(chunk)
+        return length
+
+
 def main():
     request = json.loads(os.environ["ORPHEUS_TELEGRAM_REQUEST"])
     timeout = request["timeout_seconds"]
     deadline = time.monotonic() + timeout - min(3, timeout / 2)
     signal.signal(signal.SIGALRM, expire)
-    api = Telegram()
-    if timed(deadline, lambda: api.api("getMe"))["id"] != request["bot_id"]:
-        sys.exit("Telegram service identity mismatch")
+    importing = sys.argv[1:] == ["import"]
+    if importing:
+        api = Import()
+    else:
+        api = Telegram()
+        if timed(deadline, lambda: api.api("getMe"))["id"] != request["bot_id"]:
+            sys.exit("Telegram service identity mismatch")
     if not request["files"]:
         return
     batch = request["batch"]
@@ -160,10 +186,15 @@ def main():
                 remaining -= publish(fd, name, lambda out: timed(deadline, lambda: api.download(item, out, limit)))
                 result["path"] = f".orpheus/telegram/{batch}/{name}"
             except Expired:
+                deadline = 0
                 result["skipped"] = "batch deadline reached"
             except TooLarge:
                 result["skipped"] = "file or batch size limit exceeded"
+            except FileNotFoundError:
+                result["skipped"] = "file unavailable"
             except Exception:
+                if importing:
+                    raise
                 result["skipped"] = "file unavailable"
             publish(fd, key + ".json", lambda out: out.write(json.dumps(result).encode()))
     finally:

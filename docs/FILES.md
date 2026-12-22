@@ -18,3 +18,8 @@ during download. Treat the displayed file name as untrusted metadata.
 A forwarded message keeps the current sender and the source separately.
 Hidden senders have a display name only. The original source never grants
 permission to run the agent.
+
+For a clarification during a run, the connector can download a file for
+AgentBox import. It uses the same proxy and redirect policy as the bot.
+The download checks both advertised sizes and the actual response length.
+It buffers one file at a time, capped at 20 MiB and the remaining budget.
