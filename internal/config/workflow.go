@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"go.yaml.in/yaml/v3"
 )
@@ -65,6 +66,10 @@ type Files struct {
 }
 
 func (s SessionSettings) EffectiveRevision(beforeRun string) (string, error) {
+	s.Services = slices.Clone(s.Services)
+	s.EnvFrom = slices.Clone(s.EnvFrom)
+	slices.Sort(s.Services)
+	slices.Sort(s.EnvFrom)
 	data, err := json.Marshal(struct {
 		SessionSettings
 		BeforeRun string
@@ -111,6 +116,9 @@ func LoadWorkflows(dir string) ([]Workflow, error) {
 
 func parseWorkflow(raw []byte) (Workflow, error) {
 	var empty Workflow
+	if !utf8.Valid(raw) {
+		return empty, errors.New("workflow must be UTF-8")
+	}
 	text := strings.ReplaceAll(string(raw), "\r\n", "\n")
 	header, ok := strings.CutPrefix(text, "---\n")
 	if !ok {
@@ -156,11 +164,19 @@ func validValues(n *yaml.Node) bool {
 	}
 	for i, c := range n.Content {
 		// Avoid converting booleans and numbers to names or patterns.
-		if n.Kind == yaml.MappingNode && i%2 == 1 && c.Kind == yaml.ScalarNode {
+		if n.Kind == yaml.MappingNode && i%2 == 1 {
 			switch n.Content[i-1].Value {
 			case "profile", "sandbox_template", "token_env", "service", "trigger_name_regex":
-				if c.ShortTag() != "!!str" {
+				if c.Kind == yaml.ScalarNode && c.ShortTag() != "!!str" {
 					return false
+				}
+			case "trigger_names", "services", "env_from":
+				if c.Kind == yaml.SequenceNode {
+					for _, item := range c.Content {
+						if item.ShortTag() != "!!str" {
+							return false
+						}
+					}
 				}
 			}
 		}
@@ -180,11 +196,12 @@ var (
 )
 
 func validNames(names []string, pattern *regexp.Regexp) bool {
-	slices.Sort(names)
-	for i, name := range names {
-		if !pattern.MatchString(name) || i > 0 && name == names[i-1] {
+	seen := make(map[string]bool, len(names))
+	for _, name := range names {
+		if !pattern.MatchString(name) || seen[name] {
 			return false
 		}
+		seen[name] = true
 	}
 	return true
 }

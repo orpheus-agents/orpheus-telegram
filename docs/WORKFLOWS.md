@@ -28,8 +28,14 @@ A bare key such as `allowed_user_ids:` is invalid.
 The loader reads Markdown files in filename order without descending into
 subdirectories. It skips names starting with `.` or `#`. At least one file is
 required. Unknown fields, duplicate keys, duplicate workflow IDs, nulls,
-floating point numbers, explicit YAML tags and aliases invalidate the set.
+floating point numbers, specific tags such as `!!int` and aliases invalidate
+the set. The non-specific `!` tag uses the YAML decoder's normal type resolution.
 After bot identification, the router checks ID ranges and route collisions.
+
+Save files as UTF-8. Use lists of strings for `trigger_names`, `env_from`
+and `services`. Quote names that YAML treats as other types, for example
+`trigger_names: ["true", "123"]`. Service codes and environment variable
+names must also follow their naming rules.
 
 ## Defaults
 

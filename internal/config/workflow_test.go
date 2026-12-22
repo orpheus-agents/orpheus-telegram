@@ -140,3 +140,48 @@ func TestEffectiveRevision(t *testing.T) {
 		}
 	}
 }
+
+func TestWorkflowTextTypes(t *testing.T) {
+	for _, field := range []string{"trigger_names: [true, 123]", "services: [true]", "env_from: [true]"} {
+		if _, err := parseWorkflow([]byte(base + field + "\n---")); err == nil {
+			t.Errorf("accepted %s", field)
+		}
+	}
+	w := workflow(t, `trigger_names: ["true","123"]
+services: ["true"]
+env_from: ["true"]`)
+	if w.TriggerNames[1] != "123" || w.Services[0] != "true" || w.EnvFrom[0] != "true" {
+		t.Fatal(w)
+	}
+	tagged, err := parseWorkflow([]byte(strings.Replace(base, "profile: default", "profile: ! default", 1) + "---"))
+	if err != nil || tagged.Profile != "default" {
+		t.Fatal(tagged, err)
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "bad.md"), []byte(base+"---\n\xff"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadWorkflows(dir); err == nil || !strings.Contains(err.Error(), "bad.md") {
+		t.Fatalf("invalid UTF-8: %v", err)
+	}
+}
+
+func TestRevisionCanonicalizesWithoutMutation(t *testing.T) {
+	s := SessionSettings{Services: []string{"mail", "git"}, EnvFrom: []string{"URL", "BASE"}}
+	want, err := s.EffectiveRevision("hook")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Services[0] != "mail" || s.EnvFrom[0] != "URL" {
+		t.Fatal("mutated caller settings")
+	}
+	for _, other := range []SessionSettings{
+		{Services: []string{"git", "mail"}, EnvFrom: s.EnvFrom},
+		{Services: s.Services, EnvFrom: []string{"BASE", "URL"}},
+	} {
+		got, err := other.EffectiveRevision("hook")
+		if err != nil || got != want {
+			t.Fatal("reordering changed revision", err)
+		}
+	}
+}
