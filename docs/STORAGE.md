@@ -64,3 +64,11 @@ at position zero and find no matching rows. Before migration 2 both
 primary key scans discarded 10,010 rows each. After migration neither
 plan discarded a row. Plans depend on table statistics and PostgreSQL
 version. Compare the actual plans when changing a query or index.
+
+## Delivery receipts
+
+The event cursor filters repeated event IDs. A later event can still name
+the same source, so keep receipts by bot, kind and source ID until another
+run replaces the current run or the dialog resets. Completed rejection
+notices can be removed once the corresponding request has left the queue.
+Keep all parts of a delivery while any part has a scheduled retry.

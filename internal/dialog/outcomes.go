@@ -16,6 +16,7 @@ import (
 )
 
 type followUp struct {
+	SessionID uuid.UUID
 	Key       uuid.UUID
 	Completed bool
 	Ready     bool
@@ -73,11 +74,18 @@ func (s *State) Accepted(ctx context.Context, q *db.Queries, key uuid.UUID, a ap
 	}
 	switch {
 	case sub.Operation.RunID != uuid.Nil:
-		f := followUp{Key: key, Transferred: sub.Transfer, MessageID: a.MessageID.String(), RunID: a.RunID.String(), From: sub.From, Batch: sub.Batch}
+		f := followUp{SessionID: a.SessionID, Key: key, Transferred: sub.Transfer, MessageID: a.MessageID.String(), RunID: a.RunID.String(), From: sub.From, Batch: sub.Batch}
 		if err := s.track(ctx, q, sub.From, &f); err != nil {
 			return err
 		}
 	default:
+		// Once Latest changes, events for the previous run can no longer
+		// stage its output. Pending multipart sends still own their receipts.
+		if s.Session.Latest.ID != "" && s.Session.Latest.ID != a.RunID.String() {
+			if err := q.RetireDeliveries(ctx, db.RetireDeliveriesParams{DialogID: s.ID, Generation: s.Generation, Rollover: true}); err != nil {
+				return err
+			}
+		}
 		if sub.Operation.SessionID == uuid.Nil {
 			s.Session = Snapshot{ID: a.SessionID.String(), Revision: sub.Revision, AllowMultipleRuns: true, MaxTokens: sub.MaxTokens, Target: sub.Target}
 			s.EventCursor = nil

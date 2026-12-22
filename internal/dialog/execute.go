@@ -128,6 +128,10 @@ func (x *Executor) step(ctx context.Context, id int64) (State, error) {
 		case err != nil:
 			return err
 		}
+		if s.verify != nil {
+			store.Wake(&s.Dialog, now.Add(3*time.Second))
+			return nil
+		}
 		if s.Submit != nil {
 			if existing || s.Submit.Transfer {
 				revoked, err := p.revoked(ctx, q, *s, s.Submit.Batch)
@@ -162,6 +166,9 @@ func (x *Executor) step(ctx context.Context, id int64) (State, error) {
 			x.Capacity.release(id)
 		}
 		return State{}, err
+	}
+	if s.verify != nil {
+		return x.verifyDelivery(ctx, s)
 	}
 	if s.Cancel != nil {
 		next, status, err := s.Cancel.Advance(ctx, x.Core)
