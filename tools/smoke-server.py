@@ -12,12 +12,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
             print("waiting", method, flush=True)
             time.sleep(30)
             return
-        if method != "getMe":
+        if method not in ("getMe", "getWebhookInfo"):
             self.send_error(404)
             return
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self.end_headers()
+        if method == "getWebhookInfo":
+            self.wfile.write(b'{"ok":true,"result":{"url":""}}')
+            return
         self.wfile.write(b'{"ok":true,"result":{"id":123,"is_bot":true,"first_name":"Test","username":"Test_bot"}}')
 
 

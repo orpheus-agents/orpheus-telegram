@@ -60,9 +60,15 @@ func (w *workers) run(ctx context.Context) error {
 	if err := dialog.Recover(ctx, w.pool, w.executor); err != nil {
 		return err
 	}
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
 	for id, b := range w.bots {
 		b.inbox.OnStop = w.interrupt
-		w.group.Go(func() { w.poll(ctx, id, b) })
+		w.group.Go(func() {
+			if err := w.poll(ctx, id, b); err != nil {
+				cancel(err)
+			}
+		})
 	}
 	ticker := time.NewTicker(250 * time.Millisecond)
 	defer ticker.Stop()
@@ -77,10 +83,10 @@ func (w *workers) run(ctx context.Context) error {
 		case <-ticker.C:
 		}
 	}
-	return ctx.Err()
+	return context.Cause(ctx)
 }
 
-func (w *workers) poll(ctx context.Context, id int64, b bot) {
+func (w *workers) poll(ctx context.Context, id int64, b bot) error {
 	for ctx.Err() == nil {
 		cursor, err := b.inbox.Cursor(ctx)
 		if err == nil {
@@ -96,18 +102,24 @@ func (w *workers) poll(ctx context.Context, id int64, b bot) {
 			}
 		}
 		if err != nil && ctx.Err() == nil {
-			slog.WarnContext(ctx, "Telegram polling or page commit failed")
 			delay := time.Second
 			if e, ok := errors.AsType[*telegram.APIError](err); ok {
+				switch e.Code {
+				case 401, 403, 409:
+					slog.ErrorContext(ctx, "Telegram polling stopped, check token, webhook and competing pollers", "bot_id", id, "code", e.Code)
+					return e
+				}
 				delay = max(delay, e.RetryAfter)
 			}
+			slog.WarnContext(ctx, "Telegram polling or page commit failed", "bot_id", id)
 			select {
 			case <-ctx.Done():
-				return
+				return nil
 			case <-time.After(delay):
 			}
 		}
 	}
+	return nil
 }
 
 func (w *workers) schedule(ctx context.Context) error {

@@ -24,7 +24,7 @@ Disable any webhook on the same bot before starting.
    `workflows.local/assistant.md`. Set the profile and template. Export
    the variables from [.env.dist](../.env.dist) through your environment
    or secret manager. The program does not read dotenv files.
-5. Build the binary and apply migrations. Validation calls `getMe` and
+5. Build the binary and apply migrations. Validation calls `getMe`, `getWebhookInfo` and
    checks [routes](ROUTING.md) across workflows sharing the same bot.
 
 ```sh

@@ -20,6 +20,7 @@ import (
 type Workflow struct {
 	ID       string `yaml:"id"`
 	Telegram struct {
+		BotID    *int64 `yaml:"bot_id"`
 		TokenEnv string `yaml:"token_env"`
 	} `yaml:"telegram"`
 	DirectMessages       bool          `yaml:"direct_messages"`
@@ -209,6 +210,9 @@ func validNames(names []string, pattern *regexp.Regexp) bool {
 func (w Workflow) validate() error {
 	if !workflowID.MatchString(w.ID) || strings.TrimSpace(w.Revision) == "" || strings.TrimSpace(w.Profile) == "" || strings.TrimSpace(w.SandboxTemplate) == "" {
 		return errors.New("invalid workflow id, revision, profile or sandbox_template")
+	}
+	if id := w.Telegram.BotID; id != nil && *id <= 0 {
+		return errors.New("telegram.bot_id must be positive")
 	}
 	if !envName.MatchString(w.Telegram.TokenEnv) {
 		return errors.New("telegram.token_env must name an environment variable")

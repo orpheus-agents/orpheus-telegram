@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -176,7 +177,7 @@ func TestBacklogDoesNotBlockReset(t *testing.T) {
 	w.outbound.enqueue(ctx, 9, []dialog.Reply{{Topic: config.Topic{ChatID: 7}, Text: "slow"}})
 	w.scheduleReplies(ctx)
 	tg.expect(t, "slow")
-	w.group.Go(func() { w.poll(ctx, 9, b) })
+	w.group.Go(func() { _ = w.poll(ctx, 9, b) })
 	select {
 	case id := <-reset:
 		if id != rows[1].ID {
@@ -220,5 +221,66 @@ func TestMissingSessionOnStream(t *testing.T) {
 	got, err := x.Step(ctx, s.ID)
 	if err != nil || got.Active() || got.Session.SandboxState != "unavailable" {
 		t.Fatal(got.Session, err)
+	}
+}
+
+type refusedBot struct {
+	*blockedBot
+	code    int
+	started chan struct{}
+	stopped chan error
+}
+
+func (b refusedBot) Poll(ctx context.Context, c telegram.Cursor) ([]telego.Update, telegram.Cursor, error) {
+	if b.code == 0 {
+		close(b.started)
+		<-ctx.Done()
+		b.stopped <- ctx.Err()
+		return nil, c, ctx.Err()
+	}
+	select {
+	case <-b.started:
+	case <-ctx.Done():
+		return nil, c, ctx.Err()
+	}
+	return nil, c, &telegram.APIError{Code: b.code}
+}
+func TestPollingRefused(t *testing.T) {
+	for _, code := range []int{401, 403, 409} {
+		w, tg, _ := fixture(t)
+		ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
+		b := w.bots[9]
+		started, stopped := make(chan struct{}), make(chan error, 1)
+		b.client = refusedBot{tg, code, started, stopped}
+		peer := b
+		peer.client = refusedBot{tg, 0, started, stopped}
+		inbox, e := dialog.NewInbox(w.pool, telego.User{ID: 10, Username: "OtherBot"}, nil, b.executor.Catalog)
+		if e != nil {
+			cancel()
+			t.Fatal(e)
+		}
+		peer.inbox = inbox
+		w.bots[10] = peer
+		var err error
+		b.inbox, err = dialog.NewInbox(w.pool, telego.User{ID: 9, Username: "OpsBot"}, nil, b.executor.Catalog)
+		if err != nil {
+			cancel()
+			t.Fatal(err)
+		}
+		w.bots[9] = b
+		err = w.run(ctx)
+		beforeDeadline := ctx.Err() == nil
+		cancel()
+		select {
+		case stoppedErr := <-stopped:
+			if !beforeDeadline || !errors.Is(stoppedErr, context.Canceled) {
+				t.Fatal(stoppedErr)
+			}
+		default:
+			t.Fatal("peer poller did not stop")
+		}
+		if e, ok := errors.AsType[*telegram.APIError](err); !ok || e.Code != code {
+			t.Fatal(code, err)
+		}
 	}
 }

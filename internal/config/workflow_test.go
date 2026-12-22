@@ -185,3 +185,14 @@ func TestRevisionCanonicalizesWithoutMutation(t *testing.T) {
 		}
 	}
 }
+
+func TestExpectedBot(t *testing.T) {
+	for _, id := range []string{"0", "-1", "012", "3.4", "null"} {
+		if _, err := parseWorkflow([]byte(base + "  bot_id: " + id + "\n---\nCheck incidents.")); err == nil {
+			t.Error(id)
+		}
+	}
+	if w := workflow(t, "  bot_id: 5555555555"); w.Telegram.BotID == nil || *w.Telegram.BotID != 5555555555 {
+		t.Fatal(w.Telegram)
+	}
+}
