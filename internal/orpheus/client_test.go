@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/google/uuid"
@@ -121,9 +122,51 @@ func TestHTTPFailures(t *testing.T) {
 	}
 	op := Operation{Key: uuid.New(), SessionID: uuid.New(), Body: []byte("{}")}
 	for _, raw := range []string{"", "{}", `{"session_id":"` + uuid.NewString() + `","run_id":"` + uuid.NewString() + `","message_id":"` + uuid.NewString() + `"}`} {
-		c := testClient(t, func(w http.ResponseWriter, r *http.Request) { _, _ = io.WriteString(w, raw) })
+		c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusAccepted)
+			_, _ = io.WriteString(w, raw)
+		})
 		if _, err := c.Submit(t.Context(), op); err == nil {
 			t.Fatalf("accepted %q", raw)
+		}
+	}
+}
+
+func TestHookOnly(t *testing.T) {
+	w := config.Workflow{Services: []string{"telegram"}, Files: config.Files{Service: "telegram"}}
+	in := Input{Target: config.TagTarget{Profile: "ops", SandboxTemplate: "linux"}, ExternalKey: "key", Messages: []string{"hi"}, BeforeRun: "run", FileManifest: "{}"}
+	if _, err := Prepare(w, in, 1<<20); err == nil {
+		t.Fatal("file service available to agent")
+	}
+}
+
+func TestNoImplicitReplay(t *testing.T) {
+	op := Operation{Key: uuid.New(), Body: []byte("{}")}
+	var calls atomic.Int32
+	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if _, err := io.ReadAll(r.Body); err != nil || r.ContentLength != 2 {
+			t.Error("wrong body", err)
+		}
+		switch calls.Add(1) {
+		case 1:
+			w.WriteHeader(http.StatusOK)
+		case 2:
+			conn, _, err := w.(http.Hijacker).Hijack()
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			_ = conn.Close()
+			return
+		default:
+			w.WriteHeader(http.StatusAccepted)
+		}
+		_, _ = fmt.Fprintf(w, `{"session_id":"%s","run_id":"%s","message_id":"%s"}`, op.Key, op.Key, op.Key)
+	})
+	for i := 1; i <= 3; i++ {
+		_, err := c.Submit(t.Context(), op)
+		if (err == nil) != (i == 3) || int(calls.Load()) != i {
+			t.Fatalf("submit %d: calls %d, err %v", i, calls.Load(), err)
 		}
 	}
 }

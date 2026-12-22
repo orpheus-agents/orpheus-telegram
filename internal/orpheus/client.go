@@ -27,6 +27,10 @@ func New(baseURL, token string) (*Client, error) {
 	transport := &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	client, err := api.NewClient(baseURL, api.WithHTTPClient(transport), api.WithRequestEditorFn(func(_ context.Context, r *http.Request) error {
 		r.Header.Set("Authorization", "Bearer "+token)
+		// The coordinator must recheck the dialog before a replay.
+		if r.Method == http.MethodPost {
+			r.GetBody = nil
+		}
 		return nil
 	}))
 	if err != nil {
@@ -94,7 +98,7 @@ func (c *Client) Submit(ctx context.Context, op Operation) (api.Accepted, error)
 	if err != nil {
 		return zero, err
 	}
-	if accepted.SessionID == uuid.Nil || accepted.RunID == uuid.Nil || accepted.MessageID == uuid.Nil ||
+	if res.StatusCode != http.StatusAccepted || accepted.SessionID == uuid.Nil || accepted.RunID == uuid.Nil || accepted.MessageID == uuid.Nil ||
 		op.SessionID != uuid.Nil && accepted.SessionID != op.SessionID || op.RunID != uuid.Nil && accepted.RunID != op.RunID {
 		return zero, errors.New("invalid Orpheus acceptance")
 	}

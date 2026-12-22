@@ -18,3 +18,8 @@ secrets, even if the request contains only text.
 `Submit` makes one POST. A missing or malformed acceptance is an unknown
 outcome. Retry only while the original request is still valid. Cancellation
 uses the original session and run IDs.
+
+Use HTTPS for remote endpoints. As in the Mattermost connector,
+`ORPHEUS_BASE_URL` also accepts explicit HTTP for deployments on a
+trusted private network. HTTP exposes the token and request content to
+anyone able to read traffic on that network.
