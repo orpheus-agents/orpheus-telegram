@@ -19,7 +19,7 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	err := run(ctx, os.Args[1:])
 	stop()
-	if err != nil && !errors.Is(err, context.Canceled) {
+	if err != nil {
 		slog.Error(err.Error())
 		os.Exit(1)
 	}
@@ -48,10 +48,13 @@ func run(ctx context.Context, args []string) error {
 		return err
 	}
 	if len(args) == 1 && args[0] == "validate" {
-		return service.Validate(ctx, p, c)
+		if err := service.Validate(ctx, p, c); err != nil {
+			return err
+		}
+		return ctx.Err()
 	}
 	if err := service.Run(ctx, p, c); err != nil && ctx.Err() == nil {
 		return errors.New("failed to start Telegram connector, check credentials, routes and database migrations")
 	}
-	return ctx.Err()
+	return nil
 }

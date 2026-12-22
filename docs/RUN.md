@@ -1,15 +1,21 @@
 # Run the Telegram connector
 
-Run one connector instance per bot. It uses long polling and needs no
-public HTTP endpoint. Disable any webhook on the same bot before starting.
+One process can serve multiple bots. Assign each bot to a single process
+and give each process its own PostgreSQL database. Never share a database
+between processes. Startup recovery resets dialogs and cancels runs for
+bots missing from the current configuration.
+
+The connector uses long polling and needs no public HTTP endpoint.
+Disable any webhook on the same bot before starting.
 
 1. Create a Telegram bot with BotFather. For group discussions, disable
    [Privacy Mode](https://core.telegram.org/bots/features#privacy-mode)
    and re-add the bot to the group. With privacy enabled the bot may see
    only part of the conversation, including addressed commands and replies
    to its messages.
-2. Create a dedicated PostgreSQL database and user. Grant the user schema
-   creation rights in that database. The database holds private messages,
+2. Create a dedicated PostgreSQL login and make it the owner of the
+   connector database. Migrations need `USAGE` and `CREATE` on the schema
+   selected by the search path. The database holds private messages,
    including group discussion, so restrict access and protect backups.
 3. In Orpheus v0.24.0 or later, configure a profile, a Linux sandbox
    template with Python 3 and the [Telegram service](SANDBOX.md). The hook

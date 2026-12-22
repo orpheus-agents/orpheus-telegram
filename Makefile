@@ -50,7 +50,5 @@ generate-check: tools
 IMAGE ?= orpheus-telegram:local
 image:
 	docker build -f .docker/app/prod/Dockerfile -t $(IMAGE) .
-smoke: image
-	$(COMPOSE) --profile test up -d --wait test-db
-	docker run --rm --network "container:$$($(COMPOSE) --profile test ps -q test-db)" \
-		-e "DATABASE_URL=postgres://tester:localtest@127.0.0.1/telegram_test?sslmode=disable" $(IMAGE) migrate up
+smoke: tools image
+	sh tools/smoke.sh "$(IMAGE)"
