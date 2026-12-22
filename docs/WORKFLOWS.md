@@ -73,3 +73,6 @@ The store keeps recent messages in PostgreSQL for session recovery.
 It retains up to 256 recent rows within `initial_context_token_budget`
 and preserves pending requests, unfinished albums and unresolved
 clarifications. Pending work can temporarily exceed the history limit.
+
+For albums, [Telegram places the reaction](https://core.telegram.org/bots/api#setmessagereaction)
+on the first non-deleted item, even if a later caption triggered the run.
