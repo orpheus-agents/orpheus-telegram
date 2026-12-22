@@ -28,8 +28,8 @@ func LoadProcess() (Process, error) {
 		return Process{}, errors.New("DATABASE_URL, ORPHEUS_BASE_URL and ORPHEUS_API_KEY are required")
 	}
 	n, err := strconv.Atoi(cmp.Or(os.Getenv("MAX_REQUEST_BYTES"), "1048576"))
-	if err != nil || n < 4096 || n > 1<<20 {
-		return Process{}, errors.New("MAX_REQUEST_BYTES must be between 4096 and 1048576")
+	if err != nil || n < 16384 || n > 1<<20 {
+		return Process{}, errors.New("MAX_REQUEST_BYTES must be between 16384 and 1048576")
 	}
 	p.MaxRequestBytes = n
 	dir := cmp.Or(os.Getenv("WORKFLOWS_DIR"), "workflows")
