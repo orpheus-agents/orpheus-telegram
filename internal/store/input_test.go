@@ -12,6 +12,11 @@ import (
 )
 
 func testDialog(t *testing.T) (*db.Queries, db.Dialog) {
+	q, d, _ := beginDialog(t)
+	return q, d
+}
+
+func beginDialog(t *testing.T) (*db.Queries, db.Dialog, pgx.Tx) {
 	t.Helper()
 	ctx := t.Context()
 	dsn := testdb.Schema(t)
@@ -39,11 +44,11 @@ func testDialog(t *testing.T) (*db.Queries, db.Dialog) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return q, d
+	return q, d, tx
 }
 
 func TestAlbumAcrossPages(t *testing.T) {
-	q, d := testDialog(t)
+	q, d, tx := beginDialog(t)
 	ctx := t.Context()
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	add := func(id int64, group *string, body string, edit bool, frozen int64) {
@@ -61,7 +66,16 @@ func TestAlbumAcrossPages(t *testing.T) {
 	if err := Save(ctx, q, d); err != nil {
 		t.Fatal(err)
 	}
-	var err error
+	conn := tx.Conn()
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	next, err := conn.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = next.Rollback(context.Background()) })
+	q = db.New(next)
 	d, err = q.LockDialogByID(ctx, d.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -103,5 +117,25 @@ func TestRecordEditCue(t *testing.T) {
 	row, err := q.MessageByTelegramID(ctx, db.MessageByTelegramIDParams{DialogID: d.ID, TelegramMessageID: 14})
 	if err != nil || row.Body != "request" || !row.IsTrigger {
 		t.Fatal(row, err)
+	}
+}
+
+func TestExcludedPartReservesAlbumPosition(t *testing.T) {
+	q, d, tx := beginDialog(t)
+	ctx := t.Context()
+	now := time.Now()
+	for id := int64(1); id <= 3; id++ {
+		if id == 3 {
+			if _, err := tx.Exec(ctx, "UPDATE messages SET excluded=true WHERE dialog_id=$1 AND part=2", d.ID); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := Record(ctx, q, &d, 0, db.InsertMessageParams{TelegramMessageID: id, MediaGroupID: new("A"), SentAt: now}, false, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m, err := q.MessageByTelegramID(ctx, db.MessageByTelegramIDParams{DialogID: d.ID, TelegramMessageID: 3})
+	if err != nil || m.Seq != 1 || m.Part != 3 {
+		t.Fatal(m, err)
 	}
 }

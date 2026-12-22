@@ -11,7 +11,7 @@ import (
 
 const albumTail = `-- name: AlbumTail :one
 SELECT seq, part FROM messages WHERE dialog_id = $1 AND seq > $3
- AND media_group_id = $2 AND NOT excluded
+ AND media_group_id = $2
 ORDER BY seq DESC, part DESC LIMIT 1
 `
 
