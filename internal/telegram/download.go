@@ -6,7 +6,8 @@ import (
 	"io"
 	"io/fs"
 	"net/http"
-	"regexp"
+	"net/url"
+	"strings"
 
 	"github.com/mymmrac/telego"
 )
@@ -14,14 +15,13 @@ import (
 var (
 	ErrTooLarge    = errors.New("file exceeds download limit")
 	ErrUnavailable = errors.New("file unavailable")
-	filePath       = regexp.MustCompile(`^[a-zA-Z0-9_./-]+$`)
 )
 
 // Download fetches a single active-run attachment for import via AgentBox.
 // Never forward a token-bearing URL or a raw transport error to the sandbox.
 func (c *Client) Download(ctx context.Context, id string, size, limit int64) ([]byte, error) {
 	limit = min(limit, 20<<20)
-	if size > limit || limit <= 0 {
+	if size > limit || limit < 0 {
 		return nil, ErrTooLarge
 	}
 	if size < 0 || id == "" {
@@ -31,13 +31,17 @@ func (c *Client) Download(ctx context.Context, id string, size, limit int64) ([]
 	if err != nil {
 		return nil, safeError(ctx, err)
 	}
-	if f == nil || f.FileSize < 0 || !filePath.MatchString(f.FilePath) || !fs.ValidPath(f.FilePath) || f.FilePath == "." {
+	if f == nil || f.FileSize < 0 || strings.ContainsAny(f.FilePath, "\\\x00") || !fs.ValidPath(f.FilePath) || f.FilePath == "." {
 		return nil, ErrUnavailable
 	}
 	if f.FileSize > limit {
 		return nil, ErrTooLarge
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.bot.FileDownloadURL(f.FilePath), nil)
+	segments := strings.Split(f.FilePath, "/")
+	for i, v := range segments {
+		segments[i] = url.PathEscape(v)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.bot.FileDownloadURL(strings.Join(segments, "/")), nil)
 	if err != nil {
 		return nil, ErrUnavailable
 	}

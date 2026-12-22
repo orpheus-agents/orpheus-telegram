@@ -4,8 +4,11 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
+	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -59,5 +62,58 @@ func TestBoundedDownload(t *testing.T) {
 	}
 	if _, err := c.Download(t.Context(), "missing", 0, 10); err == nil || strings.Contains(err.Error(), "123:") {
 		t.Fatal(err)
+	}
+}
+
+type roundTrip func(*http.Request) (*http.Response, error)
+
+func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+type unreadableBody struct{}
+
+func (unreadableBody) Read([]byte) (int, error) { panic("oversized body was read") }
+func (unreadableBody) Close() error             { return nil }
+
+func TestDownloadMetadata(t *testing.T) {
+	for _, tc := range []struct {
+		name                      string
+		declared, limit, reported int64
+		requests, gets            int32
+		want                      error
+	}{
+		{"ceiling", 21 << 20, 30 << 20, 0, 0, 0, ErrTooLarge},
+		{"metadata", 0, 4, 5, 1, 0, ErrTooLarge},
+		{"mismatch", 0, 4, 3, 1, 1, ErrUnavailable},
+		{"length", 0, 4, 0, 1, 1, ErrTooLarge},
+		{"unicode", 0, 4, 4, 1, 1, nil},
+		{"empty", 0, 0, 0, 1, 1, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var requests, gets atomic.Int32
+			c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+				requests.Add(1)
+				_, _ = fmt.Fprintf(w, `{"ok":true,"result":{"file_path":"documents/file_0.данные","file_size":%d}}`, tc.reported)
+			})
+			c.http = &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+				gets.Add(1)
+				if !strings.HasSuffix(r.URL.EscapedPath(), "/documents/"+url.PathEscape("file_0.данные")) {
+					t.Error("wrong file path")
+				}
+				res := &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader("data")), ContentLength: 4}
+				switch tc.name {
+				case "length":
+					res.Body = unreadableBody{}
+					res.ContentLength = 5
+				case "empty":
+					res.Body = http.NoBody
+					res.ContentLength = 0
+				}
+				return res, nil
+			})}
+			b, err := c.Download(t.Context(), "file", tc.declared, tc.limit)
+			if !errors.Is(err, tc.want) || requests.Load() != tc.requests || gets.Load() != tc.gets || tc.name == "unicode" && string(b) != "data" {
+				t.Fatal(err, requests.Load(), gets.Load())
+			}
+		})
 	}
 }
