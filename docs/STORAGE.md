@@ -59,7 +59,11 @@ docker compose run --rm --no-deps tools env \
 ```
 
 The test uses the generated SQL with 100,000 dialogs and 1,010,000
-messages. Dialog 42 has 10,010 ordinary messages. Both queries start
+messages. With 20,000 delivery rows, the scheduler read 64 eligible
+parts using `deliveries_due` and joined their destinations via
+`dialogs_pkey`. No extra sort was required.
+
+Dialog 42 has 10,010 ordinary messages. Both message queries start
 at position zero and find no matching rows. Before migration 2 both
 primary key scans discarded 10,010 rows each. After migration neither
 plan discarded a row. Plans depend on table statistics and PostgreSQL

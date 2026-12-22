@@ -4,6 +4,8 @@ import (
 	"context"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/orpheus-agents/orpheus-telegram/internal/config"
 	"github.com/orpheus-agents/orpheus-telegram/internal/store/db"
@@ -50,4 +52,21 @@ func Recover(ctx context.Context, pool *pgxpool.Pool, executor func(int64) *Exec
 			return nil
 		}
 	}
+}
+
+// SessionMissing handles a typed session_not_found from a stream. Ignore
+// stale watchers and let pending admissions resolve their own outcomes.
+func (x *Executor) SessionMissing(ctx context.Context, watched State) error {
+	_, err := x.locked(ctx, watched.ID, func(q *db.Queries, s *State) error {
+		if s.Generation != watched.Generation || s.Session.ID != watched.Session.ID || s.Session.Latest.ID != watched.Session.Latest.ID || !s.Active() || s.Cancel != nil || s.Submit != nil {
+			return nil
+		}
+		id, err := uuid.Parse(s.Session.Latest.ID)
+		if err != nil {
+			return err
+		}
+		s.Session.SandboxState = "unavailable"
+		return s.runEvent(ctx, q, x.Catalog, &api.Run{ID: id, Status: api.RunStatusFailed, Error: &api.Error{Code: "context_lost"}, Usage: api.Usage{TotalTokens: s.Session.RunTokens}})
+	})
+	return err
 }

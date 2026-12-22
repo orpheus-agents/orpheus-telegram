@@ -10,6 +10,56 @@ import (
 	"time"
 )
 
+const dueSends = `-- name: DueSends :many
+SELECT p.bot_id, p.dialog_id, p.generation, p.kind, p.source_id, p.part, p.body, p.rich, p.is_final, p.attempts, p.retry_at, p.telegram_message_id, p.failed, d.chat_id, d.topic_id
+FROM deliveries p
+JOIN dialogs d ON d.id = p.dialog_id AND d.generation = p.generation
+WHERE p.retry_at <= now() AND p.dialog_id <> ALL($1::bigint[])
+ORDER BY p.retry_at LIMIT 64
+`
+
+type DueSendsRow struct {
+	Delivery Delivery
+	ChatID   int64
+	TopicID  int64
+}
+
+func (q *Queries) DueSends(ctx context.Context, skipped []int64) ([]DueSendsRow, error) {
+	rows, err := q.db.Query(ctx, dueSends, skipped)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []DueSendsRow{}
+	for rows.Next() {
+		var i DueSendsRow
+		if err := rows.Scan(
+			&i.Delivery.BotID,
+			&i.Delivery.DialogID,
+			&i.Delivery.Generation,
+			&i.Delivery.Kind,
+			&i.Delivery.SourceID,
+			&i.Delivery.Part,
+			&i.Delivery.Body,
+			&i.Delivery.Rich,
+			&i.Delivery.IsFinal,
+			&i.Delivery.Attempts,
+			&i.Delivery.RetryAt,
+			&i.Delivery.TelegramMessageID,
+			&i.Delivery.Failed,
+			&i.ChatID,
+			&i.TopicID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const ready = `-- name: Ready :many
 SELECT id, bot_id FROM dialogs WHERE next_action_at <= now()
 ORDER BY next_action_at, id LIMIT 64

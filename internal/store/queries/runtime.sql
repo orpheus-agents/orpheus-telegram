@@ -12,3 +12,10 @@ ORDER BY next_action_at, id LIMIT 64;
 
 -- name: WakeDialog :exec
 UPDATE dialogs SET next_action_at = now() WHERE id = $1;
+
+-- name: DueSends :many
+SELECT sqlc.embed(p), d.chat_id, d.topic_id
+FROM deliveries p
+JOIN dialogs d ON d.id = p.dialog_id AND d.generation = p.generation
+WHERE p.retry_at <= now() AND p.dialog_id <> ALL(sqlc.arg(skipped)::bigint[])
+ORDER BY p.retry_at LIMIT 64;

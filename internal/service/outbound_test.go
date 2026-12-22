@@ -1,0 +1,224 @@
+package service
+
+import (
+	"context"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/mymmrac/telego"
+	"github.com/orpheus-agents/orpheus-telegram/internal/config"
+	"github.com/orpheus-agents/orpheus-telegram/internal/conversation"
+	"github.com/orpheus-agents/orpheus-telegram/internal/delivery"
+	"github.com/orpheus-agents/orpheus-telegram/internal/dialog"
+	"github.com/orpheus-agents/orpheus-telegram/internal/localize"
+	"github.com/orpheus-agents/orpheus-telegram/internal/orpheus"
+	"github.com/orpheus-agents/orpheus-telegram/internal/store/db"
+	"github.com/orpheus-agents/orpheus-telegram/internal/telegram"
+	"github.com/orpheus-agents/orpheus-telegram/internal/testdb"
+	"github.com/orpheus-agents/orpheus-telegram/migrations"
+)
+
+type blockedBot struct {
+	fakeBot
+	entered  chan string
+	release  chan struct{}
+	attempts atomic.Int32
+}
+
+func (b *blockedBot) Send(ctx context.Context, topic config.Topic, text string, rich bool) (int64, error) {
+	select {
+	case b.entered <- text:
+	case <-ctx.Done():
+		return 0, ctx.Err()
+	}
+	if text == "slow" {
+		select {
+		case <-b.release:
+		case <-ctx.Done():
+			return 0, ctx.Err()
+		}
+	}
+	if text == "limit" && b.attempts.Add(1) == 1 {
+		return 0, &telegram.APIError{Code: 429, RetryAfter: time.Second}
+	}
+	return 42, nil
+}
+func (b *blockedBot) expect(t *testing.T, want string) {
+	t.Helper()
+	select {
+	case got := <-b.entered:
+		if got != want {
+			t.Fatalf("got %s, want %s", got, want)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("missing", want)
+	}
+}
+
+func fixture(t *testing.T) (*workers, *blockedBot, []db.Dialog) {
+	t.Helper()
+	ctx := t.Context()
+	dsn := testdb.Schema(t)
+	if err := migrations.Run(ctx, dsn, "up"); err != nil {
+		t.Fatal(err)
+	}
+	pool, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	q := db.New(pool)
+	if err := q.EnsureBot(ctx, 9); err != nil {
+		t.Fatal(err)
+	}
+	var rows []db.Dialog
+	for _, chat := range []int64{7, 8} {
+		a := db.EnsureDialogParams{BotID: 9, ChatID: chat, Workflow: "ops"}
+		if err := q.EnsureDialog(ctx, a); err != nil {
+			t.Fatal(err)
+		}
+		row, err := q.LockDialog(ctx, db.LockDialogParams(a))
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows = append(rows, row)
+	}
+	tg := &blockedBot{entered: make(chan string, 10), release: make(chan struct{})}
+	c, err := localize.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	x := &dialog.Executor{DB: pool, Catalog: c, Capacity: &dialog.Capacity{}}
+	w := &workers{pool: pool, bots: map[int64]bot{9: {client: tg, executor: x}}, wake: make(chan struct{}, 1)}
+	t.Cleanup(w.group.Wait)
+	return w, tg, rows
+}
+
+func TestSeparateSendSlots(t *testing.T) {
+	w, tg, rows := fixture(t)
+	ctx := t.Context()
+	q := db.New(w.pool)
+	stage := func(row db.Dialog, text string) {
+		if err := delivery.Stage(ctx, q, row, "message", uuid.New(), text, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	schedule := func() {
+		if err := w.scheduleSends(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stage(rows[0], "slow")
+	schedule()
+	tg.expect(t, "slow")
+	for range 64 {
+		stage(rows[0], "more")
+	}
+	stage(rows[1], "other")
+	w.outbound.enqueue(ctx, 9, []dialog.Reply{{Topic: config.Topic{ChatID: 7}, Text: "limit"}})
+	schedule()
+	tg.expect(t, "other")
+	close(tg.release)
+	w.group.Wait()
+	start := time.Now()
+	w.scheduleReplies(ctx)
+	tg.expect(t, "limit")
+	tg.expect(t, "limit")
+	if time.Since(start) < time.Second {
+		t.Fatal("ignored retry_after")
+	}
+}
+
+type burstBot struct{ *blockedBot }
+
+func (b burstBot) Poll(ctx context.Context, c telegram.Cursor) ([]telego.Update, telegram.Cursor, error) {
+	first, n, chat, cmd := int(c.Offset), 100, int64(7), "/id"
+	switch first {
+	case 0:
+		first = 1
+	case 101:
+	case 201:
+		n, chat, cmd = 1, 8, "/new"
+	default:
+		<-ctx.Done()
+		return nil, c, ctx.Err()
+	}
+	var page []telego.Update
+	for id := first; id < first+n; id++ {
+		page = append(page, telego.Update{UpdateID: id, Message: &telego.Message{MessageID: id, Date: time.Now().Unix(), Chat: telego.Chat{ID: chat, Type: "private"}, From: &telego.User{ID: chat}, Text: cmd, Entities: []telego.MessageEntity{{Type: "bot_command", Length: len(cmd)}}}})
+	}
+	return page, telegram.Cursor{Offset: int64(first + n), LastUpdate: time.Now()}, nil
+}
+
+func TestBacklogDoesNotBlockReset(t *testing.T) {
+	w, tg, rows := fixture(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	b := w.bots[9]
+	b.client = burstBot{tg}
+	var err error
+	b.inbox, err = dialog.NewInbox(w.pool, telego.User{ID: 9, Username: "OpsBot"}, []config.Workflow{{ID: "ops", DirectMessages: true, AllowedUserIDs: []int64{8}}}, b.executor.Catalog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reset := make(chan int64, 1)
+	b.inbox.OnStop = func(id int64, cleared bool) {
+		if cleared {
+			reset <- id
+		}
+	}
+	w.outbound.enqueue(ctx, 9, []dialog.Reply{{Topic: config.Topic{ChatID: 7}, Text: "slow"}})
+	w.scheduleReplies(ctx)
+	tg.expect(t, "slow")
+	w.group.Go(func() { w.poll(ctx, 9, b) })
+	select {
+	case id := <-reset:
+		if id != rows[1].ID {
+			t.Fatal(id)
+		}
+	case <-ctx.Done():
+		t.Fatal("control blocked")
+	}
+}
+
+func TestMissingSessionOnStream(t *testing.T) {
+	w, _, rows := fixture(t)
+	ctx := t.Context()
+	x := w.bots[9].executor
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(404)
+		_, _ = io.WriteString(w, `{"error":{"code":"session_not_found"}}`)
+	}))
+	defer srv.Close()
+	var err error
+	x.Core, err = orpheus.New(srv.URL, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := db.New(w.pool)
+	s := dialog.State{Dialog: rows[0], Session: dialog.Snapshot{ID: uuid.NewString(), Latest: conversation.Run{ID: uuid.NewString(), Status: "running"}}}
+	if err := s.Save(ctx, q); err != nil {
+		t.Fatal(err)
+	}
+	stale := s
+	stale.Generation++
+	if err := x.SessionMissing(ctx, stale); err != nil {
+		t.Fatal(err)
+	}
+	before, err := x.Step(ctx, s.ID)
+	if err != nil || !before.Active() {
+		t.Fatal("stale watcher retired run", err)
+	}
+	w.watch(ctx, ctx, s)
+	w.group.Wait()
+	got, err := x.Step(ctx, s.ID)
+	if err != nil || got.Active() || got.Session.SandboxState != "unavailable" {
+		t.Fatal(got.Session, err)
+	}
+}

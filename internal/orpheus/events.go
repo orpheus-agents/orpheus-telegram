@@ -109,6 +109,10 @@ func (c *Client) Watch(ctx context.Context, sid uuid.UUID, after string, apply f
 		return err
 	}
 	defer func() { _ = res.Body.Close() }()
+	if res.StatusCode == http.StatusNotFound {
+		_, err := decode[struct{}](res)
+		return err
+	}
 	typ, _, err := mime.ParseMediaType(res.Header.Get("Content-Type"))
 	if err != nil || typ != "text/event-stream" || res.StatusCode != http.StatusOK {
 		return errors.New("unavailable Orpheus stream")
