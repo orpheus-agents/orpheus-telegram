@@ -70,9 +70,9 @@ class Telegram:
         if info.get("file_size", 0) > limit:
             raise TooLarge()
         path = info["file_path"]
-        if not re.fullmatch(r"[a-zA-Z0-9_./-]+", path) or ".." in path.split("/"):
+        if "\\" in path or any(part in ("", ".", "..") for part in path.split("/")):
             raise ValueError()
-        url = self.base + "/file/bot" + self.token + "/" + path
+        url = self.base + "/file/bot" + self.token + "/" + urllib.parse.quote(path, safe="/")
         with self.http.open(url, timeout=30) as response:
             if response.status != 200:
                 raise ValueError()
@@ -186,8 +186,7 @@ def main():
                 remaining -= publish(fd, name, lambda out: timed(deadline, lambda: api.download(item, out, limit)))
                 result["path"] = f".orpheus/telegram/{batch}/{name}"
             except Expired:
-                if importing:
-                    raise
+                deadline = 0
                 result["skipped"] = "batch deadline reached"
             except TooLarge:
                 result["skipped"] = "file or batch size limit exceeded"

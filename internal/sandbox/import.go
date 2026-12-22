@@ -24,7 +24,7 @@ func (m Manifest) Stream(ctx context.Context, w io.Writer, download Download, to
 		limit := min(remaining, f.Limit, 20<<20)
 		var data []byte
 		size := int64(-1)
-		if limit > 0 && f.Size <= limit {
+		if limit >= 0 && f.Size <= limit {
 			b, err := download(ctx, f.FileID, f.Size, limit)
 			if ctx.Err() != nil {
 				return ctx.Err()
@@ -45,6 +45,9 @@ func (m Manifest) Stream(ctx context.Context, w io.Writer, download Download, to
 			return err
 		}
 		for len(data) > 0 {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
 			n := min(len(data), 32<<10)
 			written, err := w.Write(data[:n])
 			if err != nil {
@@ -56,5 +59,5 @@ func (m Manifest) Stream(ctx context.Context, w io.Writer, download Download, to
 			data = data[n:]
 		}
 	}
-	return nil
+	return ctx.Err()
 }
