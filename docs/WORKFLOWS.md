@@ -1,0 +1,55 @@
+# Workflow files
+
+A workflow is a Markdown file with YAML front matter. The body supplies
+the agent instructions. Keep tokens out of these files. Set
+`telegram.token_env` to the name of the variable holding the token.
+
+```markdown
+---
+id: ops
+revision: "1"
+telegram:
+  token_env: OPS_BOT_TOKEN
+profile: default
+sandbox_template: linux
+allowed_chat_ids: [-1001234567890]
+allowed_user_ids: [123456789]
+profile_by_tag:
+  fast:
+    profile: quick
+---
+Help the team investigate incidents. Answer in the language of the request.
+```
+
+The example shows the required fields and a [group route](ROUTING.md).
+Use decimal IDs without leading zeros. Omit unused lists or write `[]`.
+A bare key such as `allowed_user_ids:` is invalid.
+
+The loader reads Markdown files in filename order without descending into
+subdirectories. It skips names starting with `.` or `#`. At least one file is
+required. Unknown fields, duplicate keys, duplicate workflow IDs, nulls,
+floating point numbers, explicit YAML tags and aliases invalidate the set.
+After bot identification, the router checks ID ranges and route collisions.
+
+## Defaults
+
+| Setting | Default |
+| --- | --- |
+| `direct_messages`, `draining` | `false` |
+| `start_on_mention`, `send_commentary_messages` | `true` |
+| `trigger_names`, `trigger_name_regex` | Empty list and empty expression |
+| `message_batch_window` | `0s` |
+| `initial_context_token_budget` | 100,000 |
+| `max_concurrent_runs` | 10 |
+| `run_timeout_seconds`, `hook_timeout_seconds` | 3,600 and 120 |
+| `max_session_tokens` | 100,000,000 |
+| `files.service` | `telegram` |
+| `files.max_file_bytes`, `files.max_image_bytes`, `files.max_batch_bytes` | 10, 20 and 100 MiB |
+
+## Session reuse
+
+The session revision includes `revision`, instructions, profiles and tag
+mappings, templates, `services`, `env_from`, execution limits, file settings
+and the preparation hook. The order of services and environment names
+does not matter. Routing, trigger and scheduling changes leave this
+revision intact.

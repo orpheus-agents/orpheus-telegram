@@ -6,15 +6,6 @@ import (
 	"slices"
 )
 
-type Workflow struct {
-	ID             string  `yaml:"id"`
-	DirectMessages bool    `yaml:"direct_messages"`
-	AllowedUserIDs []int64 `yaml:"allowed_user_ids"`
-	AllowedChatIDs []int64 `yaml:"allowed_chat_ids"`
-	AllowedTopics  []Topic `yaml:"allowed_topics"`
-	TriggerBotIDs  []int64 `yaml:"trigger_bot_ids"`
-}
-
 type Topic struct {
 	ChatID  int64 `yaml:"chat_id"`
 	TopicID int64 `yaml:"topic_id"`
