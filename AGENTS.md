@@ -14,6 +14,14 @@ Read [README.md](README.md).
 * Fix the root cause of each problem.
 * Suggest best practices even when they require refactoring.
 
+## Localization
+
+* Route every user-facing Telegram message written by the connector through
+  the localization system, including command replies, help, notices, and errors.
+* Use the configured language. Keep complete message templates in the translation
+  catalogs and add each new message in every supported language.
+* Preserve the language of user messages, agent commentary, and agent answers.
+
 ## Development workflow
 
 * Write comprehensive tests alongside each implementation.
