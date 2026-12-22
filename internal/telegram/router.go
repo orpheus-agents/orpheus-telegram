@@ -41,7 +41,7 @@ type Router struct {
 
 type trigger struct {
 	every bool
-	name  *regexp.Regexp
+	names []*regexp.Regexp
 }
 
 // NewRouter compiles all name patterns once per configuration.
@@ -56,15 +56,15 @@ func NewRouter(bot telego.User, workflows []config.Workflow) (*Router, error) {
 		if err != nil {
 			return nil, fmt.Errorf("workflow %q: invalid trigger pattern: %w", w.ID, err)
 		}
-		r.triggers[w.ID] = trigger{every: !w.StartOnMention, name: pattern}
+		r.triggers[w.ID] = trigger{every: !w.StartOnMention, names: pattern}
 	}
 	return r, nil
 }
 
-func namePattern(w config.Workflow) (*regexp.Regexp, error) {
+func namePattern(w config.Workflow) ([]*regexp.Regexp, error) {
 	var parts []string
 	for _, name := range w.TriggerNames {
-		parts = append(parts, regexp.QuoteMeta(name))
+		parts = append(parts, "(?i:"+regexp.QuoteMeta(name)+")")
 	}
 	if w.TriggerNameRegex != "" {
 		expr, err := syntax.Parse(w.TriggerNameRegex, syntax.Perl|syntax.FoldCase)
@@ -73,11 +73,29 @@ func namePattern(w config.Workflow) (*regexp.Regexp, error) {
 		}
 		parts = append(parts, expr.String())
 	}
-	if len(parts) == 0 {
-		return nil, nil
+	// Check each candidate separately. A longer name may overlap code while
+	// a shorter name still ends at a valid boundary on the original line.
+	var patterns []*regexp.Regexp
+	for _, part := range parts {
+		re, err := regexp.Compile(`^(` + part + `)(?:[\s\p{Z},:!?…]|\.+[\s\p{Z}]|\.*$)`)
+		if err != nil {
+			return nil, err
+		}
+		patterns = append(patterns, re)
 	}
-	// As in Mattermost, a period inside a hostname isn't address punctuation.
-	return regexp.Compile(`(?i)^(` + strings.Join(parts, "|") + `)(?:[\s\p{Z},:!?…]|\.+[\s\p{Z}]|\.*$)`)
+	return patterns, nil
+}
+
+func replyToBot(m *telego.Message, botID int64) bool {
+	if reply := m.ReplyToMessage; reply != nil && reply.From != nil && reply.From.ID == botID && reply.ForumTopicCreated == nil {
+		return true
+	}
+	external := m.ExternalReply
+	if external == nil || external.Chat == nil || external.Chat.ID != m.Chat.ID {
+		return false
+	}
+	origin, ok := external.Origin.(*telego.MessageOriginUser)
+	return ok && origin != nil && origin.SenderUser.ID == botID
 }
 
 // Decide classifies a new message or a known, still editable message.
@@ -97,6 +115,9 @@ func (r *Router) Decide(m *telego.Message, edited bool) Decision {
 			return Decision{}
 		}
 		d.Topic.TopicID = int64(m.MessageThreadID)
+	} else if m.Chat.Type == telego.ChatTypeSupergroup && m.Chat.IsForum {
+		// General has ID 1 even when the update omits is_topic_message.
+		d.Topic.TopicID = 1
 	}
 	if m.From != nil {
 		d.Sender = config.Sender{ID: m.From.ID, IsBot: m.From.IsBot}
@@ -111,7 +132,7 @@ func (r *Router) Decide(m *telego.Message, edited bool) Decision {
 		text, entities = m.Caption, m.CaptionEntities
 	}
 	t := r.triggers[workflow]
-	content := parseContent(text, entities, r.bot.Username, t.name)
+	content := parseContent(text, entities, r.bot.Username, t.names)
 	if content.command != "" && m.ForwardOrigin == nil {
 		if edited {
 			return Decision{}
@@ -138,10 +159,7 @@ func (r *Router) Decide(m *telego.Message, edited bool) Decision {
 	if workflow == "" || m.Animation != nil || m.Sticker != nil || m.VideoNote != nil {
 		return Decision{}
 	}
-	reply := m.ReplyToMessage
-	addressed := m.Chat.Type == telego.ChatTypePrivate || content.mention ||
-		reply != nil && reply.From != nil && reply.From.ID == r.bot.ID ||
-		content.named
+	addressed := m.Chat.Type == telego.ChatTypePrivate || content.mention || content.named || replyToBot(m, r.bot.ID)
 	if m.Voice != nil {
 		if !edited && allowed && addressed {
 			d.Action = UnsupportedVoice
@@ -168,7 +186,7 @@ type content struct {
 
 // Offsets count UTF-16 code units. Mask quoted and code spans before
 // interpreting entities, independently of their order in the update.
-func parseContent(text string, entities []telego.MessageEntity, username string, name *regexp.Regexp) content {
+func parseContent(text string, entities []telego.MessageEntity, username string, names []*regexp.Regexp) content {
 	units := utf16.Encode([]rune(text))
 	blocked := make([]bool, len(units))
 	for _, e := range entities {
@@ -202,14 +220,19 @@ func parseContent(text string, entities []telego.MessageEntity, username string,
 			c.tags = append(c.tags, strings.TrimPrefix(value, "#"))
 		}
 	}
-	if name != nil {
+	if len(names) > 0 {
 		line, _, _ := strings.Cut(text, "\n")
 		opening := strings.TrimLeftFunc(line, unicode.IsSpace)
-		if match := name.FindStringSubmatchIndex(opening); match != nil && match[3] > 0 {
-			start := len(line) - len(opening)
-			first := len(utf16.Encode([]rune(line[:start])))
-			last := first + len(utf16.Encode([]rune(opening[:match[3]])))
-			c.named = !slices.Contains(blocked[first:last], true)
+		for _, name := range names {
+			if match := name.FindStringSubmatchIndex(opening); match != nil && match[3] > 0 {
+				start := len(line) - len(opening)
+				first := len(utf16.Encode([]rune(line[:start])))
+				last := first + len(utf16.Encode([]rune(opening[:match[3]])))
+				if !slices.Contains(blocked[first:last], true) {
+					c.named = true
+					break
+				}
+			}
 		}
 	}
 	return c

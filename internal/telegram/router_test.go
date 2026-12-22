@@ -163,3 +163,56 @@ func TestMedia(t *testing.T) {
 		t.Fatal("animation with document")
 	}
 }
+
+func TestGeneralAndCrossTopicReplies(t *testing.T) {
+	r, err := NewRouter(bot, []config.Workflow{
+		{ID: "group", AllowedChatIDs: []int64{-1}, AllowedUserIDs: []int64{1}, StartOnMention: true},
+		{ID: "general", AllowedTopics: []config.Topic{{ChatID: -1, TopicID: 1}}, AllowedUserIDs: []int64{2}, StartOnMention: true},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := message("plain")
+	m.Chat.IsForum = true
+	m.MessageThreadID = 19
+	m.ExternalReply = &telego.ExternalReplyInfo{Chat: &telego.Chat{ID: -1}, Origin: &telego.MessageOriginUser{SenderUser: bot}}
+	if d := r.Decide(m, false); d.Workflow != "general" || d.Topic.TopicID != 1 || d.Action != Collect {
+		t.Fatal(d)
+	}
+	m.From.ID = 2
+	if d := r.Decide(m, false); d.Action != Invoke {
+		t.Fatal(d)
+	}
+	m.ExternalReply.Chat.ID = -2
+	if d := r.Decide(m, false); d.Action != Collect {
+		t.Fatal(d)
+	}
+	m.IsTopicMessage = true
+	m.ExternalReply = nil
+	m.From.ID = 1
+	m.ReplyToMessage = &telego.Message{MessageID: 19, From: &bot, ForumTopicCreated: &telego.ForumTopicCreated{}}
+	if d := r.Decide(m, false); d.Workflow != "group" || d.Action != Collect {
+		t.Fatal(d)
+	}
+	m.ReplyToMessage = &telego.Message{MessageID: 20, From: &bot}
+	if d := r.Decide(m, false); d.Action != Invoke {
+		t.Fatal(d)
+	}
+}
+
+func TestNameAlternatives(t *testing.T) {
+	for _, names := range [][]string{{"Hey Orpheus", "Hey"}, {"Hey", "Hey Orpheus"}} {
+		r, err := NewRouter(bot, []config.Workflow{{ID: "test", AllowedChatIDs: []int64{-1}, StartOnMention: true, TriggerNames: names, TriggerNameRegex: "(?-i:OPS)"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		m := message("Hey Orpheus, investigate")
+		m.Entities = []telego.MessageEntity{entity("code", 4, 7)}
+		if d := r.Decide(m, false); d.Action != Invoke {
+			t.Fatal(d)
+		}
+		if r.Decide(message("ops"), false).Action != Collect || r.Decide(message("OPS"), false).Action != Invoke {
+			t.Fatal("inline case flag ignored")
+		}
+	}
+}

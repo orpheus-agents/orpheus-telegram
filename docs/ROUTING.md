@@ -15,6 +15,24 @@ Each direct user, group and topic can have at most one matching route per
 bot. A group route and a more specific topic route may coexist. The topic
 keeps its own permissions even if the group route would allow the sender.
 
+In a forum supergroup, [General](https://core.telegram.org/api/forum#interacting-within-topics)
+has topic ID 1. Its messages can omit the topic flag. An explicit route
+for topic 1 takes priority over the group route. For example, with these
+two workflow fragments only user 12 can invoke the agent in General.
+User 11 can invoke it in all other topics without their own routes.
+
+```yaml
+# Group workflow
+allowed_chat_ids: [-1001234567890]
+allowed_user_ids: [11]
+```
+
+```yaml
+# General workflow for the same bot
+allowed_topics: [{chat_id: -1001234567890, topic_id: 1}]
+allowed_user_ids: [12]
+```
+
 ## Who can invoke the agent
 
 In a routed group, an empty `allowed_user_ids` list lets anyone who can
@@ -60,5 +78,6 @@ request from an authorized sender gets a notice.
 
 Commands addressed to another bot are ignored. Only `/id` is available
 outside a route. Forwarding or editing a message cannot execute a command.
-A reply creates no separate dialog. Only messages marked as topic
-messages use a topic ID.
+A reply creates no separate dialog. A reply across topics in the same forum
+uses the destination topic's permissions. A reference to the topic
+creation event alone does not count as a reply to the bot.
