@@ -90,3 +90,29 @@ func TestRender(t *testing.T) {
 		t.Fatal(clarification, err)
 	}
 }
+
+func TestWindowStopsAtBatch(t *testing.T) {
+	rows := []db.Message{
+		{Seq: 1, Part: 1, IsTrigger: true},
+		{Seq: 2, Part: 1, IsTrigger: true, Body: strings.Repeat("x", 300)},
+	}
+	selected, err := Window(rows, NextBatch(rows, 0), 20)
+	if err != nil || len(selected) != 1 || selected[0].Seq != 1 {
+		t.Fatal(selected, err)
+	}
+}
+
+func TestRenderAlbums(t *testing.T) {
+	rows := []db.Message{
+		{Seq: 1, TelegramMessageID: 1, MediaGroupID: new("a"), Body: "caption", IsTrigger: true},
+		{Seq: 1, TelegramMessageID: 2, MediaGroupID: new("a")},
+		{Seq: 2, TelegramMessageID: 3, MediaGroupID: new("b")},
+	}
+	for _, clarify := range []bool{false, true} {
+		messages, err := Render(rows, Batch{First: 1, Through: 2}, clarify, nil)
+		s := strings.Join(messages, ",")
+		if err != nil || strings.Count(s, `"album":"a"`) != 2 || strings.Count(s, `"album":"b"`) != 1 || strings.Count(s, "caption") != 1 {
+			t.Fatal(messages, err)
+		}
+	}
+}

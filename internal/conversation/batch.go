@@ -55,6 +55,9 @@ var ErrOversize = errors.New("request exceeds context budget")
 // Pass an empty batch to bound idle history. Match Mattermost's estimate
 // of three bytes per token, and check the actual serialized request later.
 func Window(rows []db.Message, b Batch, tokens int) ([]db.Message, error) {
+	for b.First > 0 && len(rows) > 0 && rows[len(rows)-1].Seq > b.Through {
+		rows = rows[:len(rows)-1]
+	}
 	budget := int64(min(tokens, 1<<30)) * 3
 	start := len(rows)
 	for start > 0 {
@@ -96,6 +99,7 @@ func Render(rows []db.Message, b Batch, clarify bool, files map[int64]string) ([
 		ReplyTo *int64         `json:"reply_to,omitempty"`
 		Origin  jsontext.Value `json:"forwarded_from,omitempty"`
 		Text    string         `json:"text"`
+		Album   *string        `json:"album,omitempty"`
 		File    string         `json:"file,omitempty"`
 	}
 	turns := make([]turn, 0, len(rows))
@@ -109,7 +113,7 @@ func Render(rows []db.Message, b Batch, clarify bool, files map[int64]string) ([
 		case m.IsTrigger:
 			role = "previous_request"
 		}
-		turns = append(turns, turn{role, m.TelegramMessageID, m.AuthorName, m.AuthorID, m.ReplyTo, m.ForwardOrigin, m.Body, files[m.TelegramMessageID]})
+		turns = append(turns, turn{role, m.TelegramMessageID, m.AuthorName, m.AuthorID, m.ReplyTo, m.ForwardOrigin, m.Body, m.MediaGroupID, files[m.TelegramMessageID]})
 	}
 	if clarify {
 		value, err := json.Marshal(turns)
