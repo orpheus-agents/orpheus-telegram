@@ -21,3 +21,14 @@ Run `make test-integration` to start the disposable PostgreSQL service and
 exercise migrations in an isolated schema. The service uses a memory-backed
 data directory with no published port. To stop it, run
 `docker compose --profile test rm -sf test-db`.
+
+## SQL queries
+
+Edit SQL in `internal/store/queries`. Run `make generate` to update the
+pgx bindings in `internal/store/db`. The checks regenerate them in a
+temporary directory and compare the result with the working tree.
+
+Lock the dialog in the same transaction that changes its messages or
+cursor. The caller supplies the last frozen position for edits and a safe
+upper bound for trimming. Trim at most 256 rows at a time. Physical row
+addresses stay within a single SQL statement.

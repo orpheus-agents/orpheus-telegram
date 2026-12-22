@@ -36,6 +36,12 @@ test-integration: tools
 	$(COMPOSE) --profile test up -d --wait test-db
 	$(RUN) env TEST_DATABASE_URL=postgres://tester:localtest@test-db/telegram_test?sslmode=disable go test -count=1 -race ./...
 
-check: tidy-check config-check vuln test-integration
+check: tidy-check config-check generate-check vuln test-integration
 	$(RUN) sh tools/test-with-packages.sh
 	$(RUN) sh tools/with-packages.sh make -f tools/go.mk check
+
+.PHONY: generate generate-check
+generate: tools
+	$(RUN) sqlc generate
+generate-check: tools
+	$(RUN) sh -ec 'dir=$$(mktemp -d); cp -R migrations internal sqlc.yaml "$$dir"; cd "$$dir"; rm -rf internal/store/db; sqlc generate; diff -ru /app/internal/store/db internal/store/db'

@@ -2,9 +2,9 @@ package migrations
 
 import (
 	"database/sql"
-	"net/url"
-	"os"
 	"testing"
+
+	"github.com/orpheus-agents/orpheus-telegram/internal/testdb"
 )
 
 func TestInvalidCommand(t *testing.T) {
@@ -14,36 +14,8 @@ func TestInvalidCommand(t *testing.T) {
 }
 
 func TestSchema(t *testing.T) {
-	dsn := os.Getenv("TEST_DATABASE_URL")
-	if dsn == "" {
-		t.Skip("run make test-integration")
-	}
-	u, err := url.Parse(dsn)
-	if err != nil || (u.Scheme != "postgres" && u.Scheme != "postgresql") || u.Fragment != "" {
-		t.Fatal("TEST_DATABASE_URL must be a PostgreSQL URL")
-	}
 	ctx := t.Context()
-	db, err := sql.Open("pgx", dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = db.Close() }()
-	var schema string
-	if err := db.QueryRowContext(ctx, "SELECT 'test_' || replace(gen_random_uuid()::text, '-', '')").Scan(&schema); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.ExecContext(ctx, "CREATE SCHEMA "+schema); err != nil {
-		t.Fatal(err)
-	}
-	defer func() {
-		if _, err := db.ExecContext(ctx, "DROP SCHEMA "+schema+" CASCADE"); err != nil {
-			t.Error(err)
-		}
-	}()
-	query := u.Query()
-	query.Set("search_path", schema)
-	u.RawQuery = query.Encode()
-	scoped := u.String()
+	scoped := testdb.Schema(t)
 	migrate := func(command string) {
 		t.Helper()
 		if err := Run(ctx, scoped, command); err != nil {

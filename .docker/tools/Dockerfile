@@ -1,6 +1,8 @@
+FROM sqlc/sqlc:1.31.1 AS sqlc
 FROM hadolint/hadolint:v2.15.1 AS hadolint
 FROM aquasec/trivy:0.74.0 AS trivy
 FROM golang:1.27.5-bookworm
+COPY --from=sqlc /workspace/sqlc /usr/local/bin/sqlc
 COPY --from=hadolint /bin/hadolint /usr/local/bin/hadolint
 COPY --from=trivy /usr/local/bin/trivy /usr/local/bin/trivy
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
