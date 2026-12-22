@@ -4,7 +4,9 @@ import json
 import os
 import re
 import secrets
+import signal
 import sys
+import time
 import urllib.parse
 import urllib.request
 
@@ -12,6 +14,25 @@ import urllib.request
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *args):
         return None
+
+
+class Expired(Exception):
+    pass
+
+
+def expire(_signum, _frame):
+    raise Expired()
+
+
+def timed(deadline, fn):
+    left = deadline - time.monotonic()
+    if left <= 0:
+        raise Expired()
+    signal.setitimer(signal.ITIMER_REAL, left)
+    try:
+        return fn()
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
 
 
 class TooLarge(Exception):
@@ -100,10 +121,21 @@ def publish(fd, name, write):
         raise
 
 
+def names(item):
+    key = str(int(item["message_id"]))
+    ext = os.path.splitext(item["name"])[1]
+    if not re.fullmatch(r"\.[a-zA-Z0-9]{1,12}", ext) or ext.lower() == ".json":
+        ext = ".bin"
+    return key, key + ext
+
+
 def main():
     request = json.loads(os.environ["ORPHEUS_TELEGRAM_REQUEST"])
+    timeout = request["timeout_seconds"]
+    deadline = time.monotonic() + timeout - min(3, timeout / 2)
+    signal.signal(signal.SIGALRM, expire)
     api = Telegram()
-    if api.api("getMe")["id"] != request["bot_id"]:
+    if timed(deadline, lambda: api.api("getMe"))["id"] != request["bot_id"]:
         sys.exit("Telegram service identity mismatch")
     if not request["files"]:
         return
@@ -111,15 +143,24 @@ def main():
     fd = directory(batch)
     remaining = request["limit"]
     try:
+        # An operation retry has the same immutable manifest. Remove every
+        # previous payload before granting the batch its byte allowance.
         for item in request["files"]:
-            key = str(int(item["message_id"]))
-            ext = os.path.splitext(item["name"])[1]
-            name = key + (ext if re.fullmatch(r"\.[a-zA-Z0-9]{1,12}", ext) and ext.lower() != ".json" else ".bin")
+            key, name = names(item)
+            for entry in (key + ".json", name):
+                try:
+                    os.unlink(entry, dir_fd=fd)
+                except FileNotFoundError:
+                    pass
+        for item in request["files"]:
+            key, name = names(item)
             result = {"name": item["name"]}
             limit = min(remaining, item["limit"], 20 << 20)
             try:
-                remaining -= publish(fd, name, lambda out: api.download(item, out, limit))
+                remaining -= publish(fd, name, lambda out: timed(deadline, lambda: api.download(item, out, limit)))
                 result["path"] = f".orpheus/telegram/{batch}/{name}"
+            except Expired:
+                result["skipped"] = "batch deadline reached"
             except TooLarge:
                 result["skipped"] = "file or batch size limit exceeded"
             except Exception:

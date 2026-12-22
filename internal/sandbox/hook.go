@@ -23,10 +23,11 @@ type Attachment struct {
 }
 
 type Manifest struct {
-	BotID int64        `json:"bot_id"`
-	Batch string       `json:"batch"`
-	Limit int64        `json:"limit"`
-	Files []Attachment `json:"files"`
+	Timeout int          `json:"timeout_seconds"`
+	BotID   int64        `json:"bot_id"`
+	Batch   string       `json:"batch"`
+	Limit   int64        `json:"limit"`
+	Files   []Attachment `json:"files"`
 }
 
 func (m Manifest) Encode() (string, error) {

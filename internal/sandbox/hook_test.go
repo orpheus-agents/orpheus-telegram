@@ -8,7 +8,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func runHook(t *testing.T, server, root string, m Manifest, wantError bool) {
@@ -50,7 +52,7 @@ func TestHook(t *testing.T) {
 	}))
 	defer server.Close()
 	root := t.TempDir()
-	m := Manifest{BotID: 12, Batch: "batch", Limit: 6}
+	m := Manifest{Timeout: 120, BotID: 12, Batch: "batch", Limit: 6}
 	runHook(t, server.URL, root, m, false)
 	m.BotID = 13
 	runHook(t, server.URL, root, m, true)
@@ -85,4 +87,47 @@ func TestHook(t *testing.T) {
 	runHook(t, server.URL, other, m, true)
 	m.Batch = "../outside"
 	runHook(t, server.URL, root, m, true)
+}
+
+func TestRetryAndDeadline(t *testing.T) {
+	var retry atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/getMe"):
+			_, _ = fmt.Fprint(w, `{"ok":true,"result":{"id":12}}`)
+		case strings.HasSuffix(r.URL.Path, "/getFile"):
+			id := r.FormValue("file_id")
+			if id == "first" && retry.Load() {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			_, _ = fmt.Fprintf(w, `{"ok":true,"result":{"file_path":"docs/%s"}}`, id)
+		default:
+			if strings.HasSuffix(r.URL.Path, "/slow") {
+				time.Sleep(1200 * time.Millisecond)
+			}
+			_, _ = fmt.Fprint(w, "data")
+		}
+	}))
+	defer srv.Close()
+	root := t.TempDir()
+	m := Manifest{BotID: 12, Batch: "same", Limit: 4, Timeout: 120, Files: []Attachment{{1, "first", "a.txt", 4, 4}, {2, "second", "b.txt", 4, 4}}}
+	runHook(t, srv.URL, root, m, false)
+	retry.Store(true)
+	runHook(t, srv.URL, root, m, false)
+	dir := filepath.Join(root, ".orpheus", "telegram", "same")
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != 3 || entries[2].Name() != "2.txt" {
+		t.Fatal(entries, err)
+	}
+	m.Timeout = 1
+	m.Batch = "slow"
+	m.Files[0].FileID = "slow"
+	runHook(t, srv.URL, root, m, false)
+	for _, f := range m.Files {
+		b, err := os.ReadFile(filepath.Join(root, m.Reference(f.MessageID)))
+		if err != nil || !strings.Contains(string(b), "deadline") {
+			t.Fatal(string(b), err)
+		}
+	}
 }
