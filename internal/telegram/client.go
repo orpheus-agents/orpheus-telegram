@@ -101,7 +101,9 @@ type Cursor struct {
 func (c *Client) Poll(ctx context.Context, committed Cursor) ([]telego.Update, Cursor, error) {
 	params := &telego.GetUpdatesParams{Timeout: 30, AllowedUpdates: []string{"message", "edited_message", "my_chat_member"}}
 	// A new sequence may start at a lower ID after a week without updates.
-	if committed.Offset > 0 && time.Since(committed.LastUpdate) < 7*24*time.Hour-requestTimeout {
+	// Receipt can lag creation by the full 24-hour queue retention.
+	const maxAge = 7*24*time.Hour - 24*time.Hour - requestTimeout
+	if age := time.Since(committed.LastUpdate); committed.Offset > 0 && age >= 0 && age < maxAge {
 		params.Offset = int(committed.Offset)
 	}
 	updates, err := c.bot.GetUpdates(ctx, params)

@@ -141,6 +141,11 @@ func TestTelegramErrors(t *testing.T) {
 		}
 	}
 	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/other" {
+			t.Error("followed a Telegram redirect")
+			_, _ = fmt.Fprint(w, `{"ok":true,"result":{"id":123,"is_bot":true,"username":"OpsBot"}}`)
+			return
+		}
 		http.Redirect(w, r, "/other", http.StatusTemporaryRedirect)
 	})
 	if _, err := c.Me(t.Context()); err == nil || strings.Contains(err.Error(), "123:") {
@@ -182,5 +187,22 @@ func TestGeneralUsesChatSend(t *testing.T) {
 		if _, err := client.Send(t.Context(), topic, "ok", rich); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+func TestPollAfterDelayedReceipt(t *testing.T) {
+	client := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Offset int64 `json:"offset"`
+		}
+		if err := json.UnmarshalRead(r.Body, &in); err != nil || in.Offset != 0 {
+			t.Error(in, err)
+		}
+		_, _ = fmt.Fprint(w, `{"ok":true,"result":[{"update_id":3000000}]}`)
+	})
+	created := time.Now().Add(-7*24*time.Hour - time.Minute)
+	page, next, err := client.Poll(t.Context(), Cursor{Offset: 3000005, LastUpdate: created.Add(12 * time.Hour)})
+	if err != nil || len(page) != 1 || next.Offset != 3000001 {
+		t.Fatal(page, next, err)
 	}
 }
