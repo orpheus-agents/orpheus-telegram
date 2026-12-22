@@ -44,7 +44,7 @@ func TestEventCommit(t *testing.T) {
 	apply(orpheus.Event{ID: "2", Message: msg})
 	msg.Text = "working"
 	apply(orpheus.Event{ID: "3", Message: msg})
-	msg.ID = uuid.New()
+	// Same message ID, now projected as a final answer.
 	msg.Kind = new(api.Answer)
 	msg.Text = "done\x00"
 	apply(orpheus.Event{ID: "4", Message: msg})
@@ -56,6 +56,9 @@ func TestEventCommit(t *testing.T) {
 	parts, err := q.DueParts(ctx, 10)
 	if err != nil || len(parts) != 2 {
 		t.Fatal(parts, err)
+	}
+	if parts[0].IsFinal || !parts[1].IsFinal || parts[1].Body != "done�" || parts[0].SourceID == parts[1].SourceID {
+		t.Fatal(parts)
 	}
 	if _, err := s.Stop(ctx, q, true, time.Now()); err != nil {
 		t.Fatal(err)

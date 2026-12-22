@@ -18,6 +18,7 @@ import (
 )
 
 type State struct {
+	verify *followUp // Derived from persisted clarification rows on each planning pass.
 	db.Dialog
 	Session Snapshot
 	Submit  *Submission

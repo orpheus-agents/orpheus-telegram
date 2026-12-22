@@ -51,19 +51,24 @@ func (s *State) Apply(ctx context.Context, q *db.Queries, p Policy, c *localize.
 		if e.Sandbox.Workspace != nil {
 			s.Session.Workspace = *e.Sandbox.Workspace
 		}
+	case e.Message != nil && e.Message.Role == api.User && e.Message.DeliveryStatus != nil:
+		if err := s.deliveryEvent(ctx, q, c, e.Message); err != nil {
+			return err
+		}
 	case e.Message != nil && e.Message.RunID.String() == s.Session.Latest.ID:
 		m := e.Message
 		if m.Role == api.Assistant && m.Kind != nil && strings.TrimSpace(m.Text) != "" {
 			final := *m.Kind == api.Answer
 			if final || *m.Kind == api.Progress && p.Workflow.SendCommentary {
-				if err := delivery.Stage(ctx, q, s.Dialog, "message", m.ID, strings.ReplaceAll(m.Text, "\x00", "�"), final); err != nil {
+				// OpenCode can promote a progress item to an answer in place.
+				id := m.ID
+				if !final {
+					id = uuid.NewSHA1(m.ID, []byte("telegram-progress"))
+				}
+				if err := delivery.Stage(ctx, q, s.Dialog, "message", id, strings.ReplaceAll(m.Text, "\x00", "�"), final); err != nil {
 					return err
 				}
 				s.Session.Answered = s.Session.Answered || final
-			}
-		} else if m.Role == api.User && m.DeliveryStatus != nil {
-			if err := s.deliveryEvent(ctx, q, m); err != nil {
-				return err
 			}
 		}
 	}
@@ -111,7 +116,16 @@ func (s *State) runEvent(ctx context.Context, q *db.Queries, c *localize.Catalog
 		return err
 	}
 	for _, f := range pending {
-		if f.Ready {
+		if f.Ready || f.RunID != run.ID {
+			continue
+		}
+		// The final run event can precede a delivery decision in the
+		// same Orpheus transaction. Preserve the binding for that event.
+		if run.Status == "completed" && run.StopReason == "" && !f.Transferred && !f.Withdrawn && f.Delivery != "rejected" && f.Delivery != "delivered" {
+			f.Completed = true
+			if err := s.track(ctx, q, f.From, &f); err != nil {
+				return err
+			}
 			continue
 		}
 		if f.CanTransfer(run) {
@@ -137,21 +151,32 @@ func (s *State) runEvent(ctx context.Context, q *db.Queries, c *localize.Catalog
 	return nil
 }
 
-func (s State) deliveryEvent(ctx context.Context, q *db.Queries, m *api.Message) error {
+func (s *State) deliveryEvent(ctx context.Context, q *db.Queries, c *localize.Catalog, m *api.Message) error {
 	pending, err := s.pending(ctx, q)
 	if err != nil {
 		return err
 	}
 	for _, f := range pending {
-		if f.MessageID != m.ID.String() || f.RunID != m.RunID.String() {
+		if f.Ready || f.MessageID != m.ID.String() || f.RunID != m.RunID.String() {
 			continue
 		}
 		if *m.DeliveryStatus == api.MessageDeliveryStatusDelivered {
 			return s.track(ctx, q, f.From, nil)
 		}
 		f.Delivery = string(*m.DeliveryStatus)
+		f.ErrorCode = ""
 		if m.Error != nil {
 			f.ErrorCode = m.Error.Code
+		}
+		if f.Completed && f.Delivery == "rejected" {
+			if !f.CanTransfer(conversation.Run{ID: f.RunID, Status: "completed"}) {
+				if err := s.notice(ctx, q, c, localize.Undelivered, "rejection", m.ID); err != nil {
+					return err
+				}
+				return s.track(ctx, q, f.From, nil)
+			}
+			f.Ready = true
+			store.Wake(&s.Dialog, time.Now())
 		}
 		return s.track(ctx, q, f.From, &f)
 	}

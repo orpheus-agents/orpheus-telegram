@@ -46,6 +46,12 @@ func TestTransferAfterRestart(t *testing.T) {
 			if err := s.Apply(ctx, q, p, c, sid.String(), done); err != nil {
 				t.Fatal(err)
 			}
+			if status == api.MessageDeliveryStatusUncertain {
+				if _, err := s.Plan(ctx, q, p, time.Now()); err != nil || s.verify == nil || s.Submit != nil {
+					t.Fatal(err)
+				}
+				return
+			}
 			if _, err := s.Plan(ctx, q, p, time.Now()); err != nil || s.Submit == nil {
 				t.Fatal(err)
 			}
@@ -73,5 +79,49 @@ func TestTransferAfterRestart(t *testing.T) {
 				t.Fatal(list, err)
 			}
 		})
+	}
+}
+
+func TestLateRejectionAfterCompletion(t *testing.T) {
+	q, s, c := queued(t)
+	p := testPolicy(t)
+	ctx := t.Context()
+	sid, rid, mid := uuid.New(), uuid.New(), uuid.New()
+	s.Session = Snapshot{ID: sid.String(), Revision: p.Revision, AllowMultipleRuns: true, MaxTokens: 1000, Latest: conversation.Run{ID: rid.String(), Status: "running"}}
+	s.ProcessedThrough = 3
+	f := followUp{From: 2, Key: uuid.New(), Batch: conversation.Batch{First: 3, Through: 3}, MessageID: mid.String(), RunID: rid.String()}
+	if err := s.track(ctx, q, 2, &f); err != nil {
+		t.Fatal(err)
+	}
+	apply := func(e orpheus.Event) {
+		t.Helper()
+		if err := s.Apply(ctx, q, p, c, sid.String(), e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	msg := &api.Message{ID: mid, RunID: rid, Role: api.User, DeliveryStatus: new(api.MessageDeliveryStatusUncertain)}
+	apply(orpheus.Event{ID: "1", Message: msg})
+	apply(orpheus.Event{ID: "2", Run: &api.Run{ID: rid, Status: api.RunStatusCompleted}})
+	row, err := q.LockDialogByID(ctx, s.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err = Load(row)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Session.Latest = conversation.Run{ID: uuid.NewString(), Status: "running"}
+	s.NextActionAt = nil
+	msg.DeliveryStatus = new(api.MessageDeliveryStatusRejected)
+	msg.Error = &api.Error{Code: "run_finished_before_delivery"}
+	apply(orpheus.Event{ID: "3", Message: msg})
+	if s.NextActionAt == nil {
+		t.Fatal("did not wake planner")
+	}
+	if _, err := s.Plan(ctx, q, p, time.Now()); err != nil || s.Submit == nil || !s.Submit.Transfer || s.Submit.Batch.First != 3 {
+		t.Fatal(err, s.Submit)
+	}
+	if parts, err := q.DueParts(ctx, 10); err != nil || len(parts) != 0 {
+		t.Fatal(parts, err)
 	}
 }

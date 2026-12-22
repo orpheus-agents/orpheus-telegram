@@ -18,6 +18,12 @@ func (s *State) transfer(ctx context.Context, q *db.Queries, p Policy) (conversa
 	}
 	for _, f := range pending {
 		if !f.Ready {
+			if f.Completed {
+				// The stream may close immediately after the terminal event.
+				// Reconcile just this message before starting a successor.
+				s.verify = &f
+				return f.Batch, nil
+			}
 			continue
 		}
 		b := f.Batch
