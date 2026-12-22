@@ -20,10 +20,11 @@ type Content struct {
 }
 
 type Origin struct {
-	Kind string
-	ID   int64
-	Name string
-	Date int64
+	Kind      string
+	ID        int64
+	Name      string
+	Date      int64
+	MessageID int64 `json:",omitzero"`
 }
 
 type File struct {
@@ -43,16 +44,18 @@ func Extract(m *telego.Message, limits config.Files) Content {
 	}
 	if reply := m.ReplyToMessage; reply != nil && reply.MessageID > 0 && reply.ForumTopicCreated == nil {
 		c.ReplyTo = new(int64(reply.MessageID))
+	} else if ext := m.ExternalReply; ext != nil && ext.Chat != nil && ext.Chat.ID == m.Chat.ID && ext.MessageID > 0 {
+		c.ReplyTo = new(int64(ext.MessageID))
 	}
 	switch f := m.ForwardOrigin.(type) {
 	case *telego.MessageOriginUser:
-		c.Origin = &Origin{"user", f.SenderUser.ID, displayName(f.SenderUser), f.Date}
+		c.Origin = &Origin{"user", f.SenderUser.ID, displayName(f.SenderUser), f.Date, 0}
 	case *telego.MessageOriginHiddenUser:
 		c.Origin = &Origin{Kind: "hidden_user", Name: f.SenderUserName, Date: f.Date}
 	case *telego.MessageOriginChat:
-		c.Origin = &Origin{"chat", f.SenderChat.ID, f.SenderChat.Title, f.Date}
+		c.Origin = &Origin{"chat", f.SenderChat.ID, f.SenderChat.Title, f.Date, 0}
 	case *telego.MessageOriginChannel:
-		c.Origin = &Origin{"channel", f.Chat.ID, f.Chat.Title, f.Date}
+		c.Origin = &Origin{"channel", f.Chat.ID, f.Chat.Title, f.Date, int64(f.MessageID)}
 	}
 	switch {
 	case m.Voice != nil || m.VideoNote != nil || m.Animation != nil || m.Sticker != nil:
@@ -84,7 +87,8 @@ func photo(sizes []telego.PhotoSize, limit int64) telego.PhotoSize {
 		if int64(p.FileSize) > limit {
 			continue
 		}
-		if int64(best.FileSize) > limit || int64(p.Width)*int64(p.Height) > int64(best.Width)*int64(best.Height) {
+		if int64(best.FileSize) > limit || best.FileSize == 0 && p.FileSize > 0 ||
+			(p.FileSize == 0) == (best.FileSize == 0) && int64(p.Width)*int64(p.Height) > int64(best.Width)*int64(best.Height) {
 			best = p
 		}
 	}

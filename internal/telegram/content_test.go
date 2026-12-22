@@ -77,3 +77,26 @@ func TestFileTypes(t *testing.T) {
 		}
 	}
 }
+
+func TestChannelOriginAndExternalReply(t *testing.T) {
+	chat := telego.Chat{ID: -10}
+	post := &telego.MessageOriginChannel{Chat: telego.Chat{ID: -11}, MessageID: 31}
+	m := &telego.Message{Chat: chat, ForwardOrigin: post, ExternalReply: &telego.ExternalReplyInfo{Chat: &chat, MessageID: 42}}
+	c := Extract(m, config.Files{})
+	if c.ReplyTo == nil || *c.ReplyTo != 42 || c.Origin.MessageID != 31 {
+		t.Fatal(c)
+	}
+	post.MessageID++
+	m.ExternalReply.Chat = &post.Chat
+	c = Extract(m, config.Files{})
+	if c.ReplyTo != nil || c.Origin.MessageID != 32 {
+		t.Fatal(c)
+	}
+}
+
+func TestKnownPhotoPreferred(t *testing.T) {
+	sizes := []telego.PhotoSize{{Width: 300, Height: 300}, {Width: 100, Height: 100, FileSize: 10}}
+	if photo(sizes, 25).FileSize != 10 || photo([]telego.PhotoSize{sizes[1], sizes[0]}, 25).FileSize != 10 {
+		t.Fatal("skipped known size")
+	}
+}
