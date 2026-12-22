@@ -17,7 +17,7 @@ import (
 	api "github.com/orpheus-agents/orpheus/client"
 )
 
-type Client struct{ api *api.Client }
+type Client struct{ api, stream *api.Client }
 
 func New(baseURL, token string) (*Client, error) {
 	u, err := url.Parse(baseURL)
@@ -36,7 +36,9 @@ func New(baseURL, token string) (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Client{api: client}, nil
+	stream := *client
+	stream.Client = &http.Client{CheckRedirect: transport.CheckRedirect}
+	return &Client{api: client, stream: &stream}, nil
 }
 
 type Error struct {
