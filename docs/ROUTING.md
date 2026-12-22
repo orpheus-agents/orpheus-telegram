@@ -32,3 +32,33 @@ author grants no permissions.
 A routed group can supply context from participants without invocation
 rights. Outside a route the connector collects no context. The public
 `/id` command is handled separately.
+
+## When a message invokes the agent
+
+In private chats every supported message from an authorized user invokes
+the agent. In groups the default is `start_on_mention: true`. Any one of
+these cues in the message or its caption is sufficient.
+
+- Mention the bot by its current Telegram username.
+- Reply to a bot message, including a progress comment.
+- Begin the first line with a configured name or a match for the Go
+  regular expression in `trigger_name_regex`.
+
+```yaml
+trigger_names: [Orpheus, Орфей]
+trigger_name_regex: 'ops-[0-9]+'
+```
+
+Name matching ignores case and leading spaces. A name must end at a
+boundary. For example, `Orpheus, check this` matches and `Orpheus.example`
+does not. Text in code blocks, inline code and quotations supplies no
+mentions, names or profile tags.
+
+Set `start_on_mention: false` to invoke on every supported message from
+an authorized sender. Voice messages never start a run. A direct voice
+request from an authorized sender gets a notice.
+
+Commands addressed to another bot are ignored. Only `/id` is available
+outside a route. Forwarding or editing a message cannot execute a command.
+A reply creates no separate dialog. Only messages marked as topic
+messages use a topic ID.
