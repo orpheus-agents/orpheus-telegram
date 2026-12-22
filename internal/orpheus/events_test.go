@@ -77,11 +77,13 @@ func TestFindRun(t *testing.T) {
 		body        string
 		found, fail bool
 	}{
-		{`{"items":[]}`, false, false},
-		{`{"items":[` + item + `]}`, true, false},
-		{`{"items":[` + item + "," + item + `]}`, false, true},
+		{`{"items":[]}`, false, true},
+		{`{"items":[],"next_cursor":null}`, false, false},
+		{`{"items":[` + item + `]}`, false, true},
+		{`{"items":[` + item + `],"next_cursor":null}`, true, false},
+		{`{"items":[` + item + "," + item + `],"next_cursor":null}`, false, true},
 		{`{"items":[` + item + `],"next_cursor":"more"}`, false, true},
-		{`{"items":[{}]}`, false, true},
+		{`{"items":[{}],"next_cursor":null}`, false, true},
 		{`{}`, false, true},
 	} {
 		c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
@@ -94,6 +96,22 @@ func TestFindRun(t *testing.T) {
 		run, err := c.FindRun(t.Context(), op)
 		if (run != nil) != tc.found || (err != nil) != tc.fail {
 			t.Fatal(tc.body, run, err)
+		}
+	}
+}
+
+func TestInvalidStreamCursor(t *testing.T) {
+	sid := uuid.New()
+	for _, id := range []string{"bad", "-1", "+1", "9223372036854775808", "00000000000000000000"} {
+		c := testClient(t, func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = fmt.Fprintf(w, `id: %s
+data: {"session_id":"%s","id":"%s","type":"sandbox.updated","data":{"state":"paused"}}
+
+`, id, sid, id)
+		})
+		if err := c.Watch(t.Context(), sid, "7", func(Event) error { t.Error("applied invalid ID", id); return nil }); err == nil {
+			t.Fatal(id)
 		}
 	}
 }

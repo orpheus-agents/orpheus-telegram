@@ -10,6 +10,7 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -29,11 +30,15 @@ func (c *Client) FindRun(ctx context.Context, op Operation) (*api.Run, error) {
 		return nil, err
 	}
 	defer func() { _ = res.Body.Close() }()
-	page, err := decode[api.RunPage](res)
+	// A missing next_cursor must not be mistaken for an explicit null.
+	page, err := decode[struct {
+		Items      []api.Run      `json:"items"`
+		NextCursor jsontext.Value `json:"next_cursor"`
+	}](res)
 	if err != nil {
 		return nil, err
 	}
-	if res.StatusCode != http.StatusOK || page.Items == nil || page.NextCursor != nil || len(page.Items) > 1 {
+	if res.StatusCode != http.StatusOK || page.Items == nil || page.NextCursor.Kind() != 'n' || len(page.Items) > 1 {
 		return nil, errors.New("ambiguous Orpheus lookup")
 	}
 	if len(page.Items) == 0 {
@@ -61,6 +66,9 @@ func parseEvent(sid uuid.UUID, id string, data []byte) (Event, error) {
 		Data      jsontext.Value `json:"data"`
 	}
 	invalid := errors.New("invalid Orpheus event")
+	if _, err := strconv.ParseUint(id, 10, 63); err != nil || len(id) > 19 {
+		return Event{}, invalid
+	}
 	if err := json.Unmarshal(data, &raw); err != nil || id == "" || raw.ID != id || raw.SessionID != sid || raw.Data.Kind() != '{' {
 		return Event{}, invalid
 	}
