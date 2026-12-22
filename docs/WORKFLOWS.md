@@ -43,6 +43,7 @@ names must also follow their naming rules.
 | Setting | Default |
 | --- | --- |
 | `direct_messages`, `draining` | `false` |
+| `request_reactions` | `false`. Try to mark the first request with 👀 when Orpheus accepts a new run. No reactions to clarifications or completion |
 | `start_on_mention`, `send_commentary_messages` | `true` |
 | `trigger_names`, `trigger_name_regex` | Empty list and empty expression |
 | `message_batch_window` | `0s` |

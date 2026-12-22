@@ -29,7 +29,7 @@ func TestRetireCompletedOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	for range 2 {
-		if err := delivery.Stage(ctx, q, d, "message", uuid.New(), "test", true); err != nil {
+		if err := delivery.Stage(ctx, q, d, "message", uuid.New(), "test", true, 0); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -107,7 +107,7 @@ func TestCompactMultipartAndHistory(t *testing.T) {
 	if err := s.Save(ctx, q); err != nil {
 		t.Fatal(err)
 	}
-	if err := delivery.Stage(ctx, q, s.Dialog, "message", uuid.New(), strings.Repeat("x", 4500), true); err != nil {
+	if err := delivery.Stage(ctx, q, s.Dialog, "message", uuid.New(), strings.Repeat("x", 4500), true, 0); err != nil {
 		t.Fatal(err)
 	}
 	parts, err := q.DueParts(ctx, 10)

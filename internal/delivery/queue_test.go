@@ -53,7 +53,7 @@ func TestDelivery(t *testing.T) {
 	}
 	stage := func(id uuid.UUID, text string, final bool) {
 		t.Helper()
-		if err := Stage(ctx, q, d, "message", id, text, final); err != nil {
+		if err := Stage(ctx, q, d, "message", id, text, final, 55); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -88,11 +88,11 @@ func TestDelivery(t *testing.T) {
 	send(first)
 	send(first)
 	stage(id, text, true)
-	if client.calls != 1 {
+	if client.opts.ReplyTo == nil || *client.opts.ReplyTo != 55 || client.calls != 1 {
 		t.Fatal(client.calls)
 	}
 	second := due(1)
-	if second.Part != 2 || second.Body != "🙂" {
+	if second.ReplyTo != nil || second.Part != 2 || second.Body != "🙂" {
 		t.Fatal(second)
 	}
 	client.send = func(string, bool) (int64, error) { return 12, nil }
@@ -107,9 +107,12 @@ func TestDelivery(t *testing.T) {
 	}
 	send(due(1))
 	send(due(1))
+	if client.opts.ReplyTo == nil || *client.opts.ReplyTo != 55 {
+		t.Fatal("lost reply on fallback")
+	}
 	stage(uuid.New(), "comment", false)
 	send(due(1))
-	if !client.opts.Silent {
+	if client.opts.ReplyTo != nil || !client.opts.Silent {
 		t.Fatal("comment was not silent")
 	}
 	stage(uuid.New(), "wrong chat", true)

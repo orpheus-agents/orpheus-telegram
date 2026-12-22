@@ -18,7 +18,8 @@ import (
 )
 
 type State struct {
-	verify *followUp // Derived from persisted clarification rows on each planning pass.
+	StartedRun bool      // Set only by a new admission, never restored from storage.
+	verify     *followUp // Derived from persisted clarification rows on each planning pass.
 	db.Dialog
 	Session Snapshot
 	Submit  *Submission
@@ -30,6 +31,7 @@ type Snapshot struct {
 	Target               config.TagTarget
 	SandboxID, Workspace string
 	RunTokens            int64
+	Anchor               int64
 	Answered             bool
 }
 

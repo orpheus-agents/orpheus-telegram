@@ -44,3 +44,9 @@ another copy to the wrong destination.
 Progress messages are silent. A final answer, stop or terminal run event
 discards queued comments, including retries. Telegram can still complete
 a request that was already in flight. Published comments stay in the chat.
+
+Group answers reply to the first trigger in the batch. The first part
+keeps its reply target across retries and plain text fallback. Telegram
+may send in the same topic if the original was deleted. Private answers
+and commentary use ordinary sends. Optional start reactions are best
+effort and never delay agent work.

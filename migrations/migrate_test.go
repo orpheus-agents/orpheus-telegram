@@ -57,9 +57,17 @@ func TestSchema(t *testing.T) {
 	exec(delivery+"9)", true)
 	exec(delivery+"10)", false)
 	exec("UPDATE deliveries SET failed=true,retry_at=now()", false)
+	exec("UPDATE deliveries SET reply_to = 0", false)
+	exec("UPDATE deliveries SET reply_to = 42", true)
+	migrate("down")
+	exec("SELECT reply_to FROM deliveries", false)
+	verifyMessages()
 	indexes := []string{"messages_triggers", "messages_pending", "messages_albums", "messages_ready"}
 	for _, cmd := range []string{"down", "up", "down"} {
 		migrate(cmd)
+		if cmd == "up" {
+			migrate("down")
+		}
 		verifyMessages()
 		for _, idx := range indexes {
 			var exists bool

@@ -70,7 +70,7 @@ func (s *State) Apply(ctx context.Context, q *db.Queries, p Policy, c *localize.
 				if !final {
 					id = uuid.NewSHA1(m.ID, []byte("telegram-progress"))
 				}
-				if err := delivery.Stage(ctx, q, s.Dialog, "message", id, strings.ReplaceAll(m.Text, "\x00", "�"), final); err != nil {
+				if err := delivery.Stage(ctx, q, s.Dialog, "message", id, strings.ReplaceAll(m.Text, "\x00", "�"), final, s.Session.Anchor); err != nil {
 					return err
 				}
 				s.Session.Answered = s.Session.Answered || final
@@ -100,7 +100,7 @@ func (s *State) runEvent(ctx context.Context, q *db.Queries, c *localize.Catalog
 		return err
 	}
 	if r.FinalMessage != nil && strings.TrimSpace(r.FinalMessage.Text) != "" && !s.Session.Answered {
-		if err := delivery.Stage(ctx, q, s.Dialog, "message", r.FinalMessage.ID, strings.ReplaceAll(r.FinalMessage.Text, "\x00", "�"), true); err != nil {
+		if err := delivery.Stage(ctx, q, s.Dialog, "message", r.FinalMessage.ID, strings.ReplaceAll(r.FinalMessage.Text, "\x00", "�"), true, s.Session.Anchor); err != nil {
 			return err
 		}
 		s.Session.Answered = true

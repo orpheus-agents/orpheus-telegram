@@ -33,7 +33,7 @@ func (s State) notice(ctx context.Context, q *db.Queries, c *localize.Catalog, k
 	if err != nil {
 		return err
 	}
-	return delivery.Stage(ctx, q, s.Dialog, kind, id, text, false)
+	return delivery.Stage(ctx, q, s.Dialog, kind, id, text, false, 0)
 }
 
 // Rejected applies a remote refusal only to its own submission.
@@ -91,6 +91,8 @@ func (s *State) Accepted(ctx context.Context, q *db.Queries, key uuid.UUID, a ap
 			s.EventCursor = nil
 		}
 		s.Session.Latest = conversation.Run{ID: a.RunID.String(), Status: "accepted"}
+		s.Session.Anchor = sub.Batch.Anchor
+		s.StartedRun = true
 		s.Session.Answered = false
 		s.Session.RunTokens = 0
 	}

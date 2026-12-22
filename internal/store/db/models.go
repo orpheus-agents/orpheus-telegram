@@ -30,6 +30,7 @@ type Delivery struct {
 	RetryAt           *time.Time
 	TelegramMessageID *int64
 	Failed            bool
+	ReplyTo           *int64
 }
 
 type Dialog struct {

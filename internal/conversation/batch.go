@@ -13,6 +13,7 @@ import (
 // requested album, even when its caption arrived after another request.
 type Batch struct {
 	First, Through int64
+	Anchor         int64
 	Tags           []string
 	ReadyAt        time.Time
 }
@@ -27,7 +28,7 @@ func NextBatch(rows []db.Message, window time.Duration) Batch {
 			continue
 		}
 		if b.First == 0 {
-			b.First, b.Tags = m.Seq, m.Tags
+			b.First, b.Tags, b.Anchor = m.Seq, m.Tags, m.TelegramMessageID
 			if window > 0 {
 				end = m.SentAt.Add(window)
 				b.ReadyAt = end

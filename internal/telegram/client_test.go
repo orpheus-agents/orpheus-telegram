@@ -230,3 +230,45 @@ func TestReceiptDestination(t *testing.T) {
 		}
 	}
 }
+
+func TestGroupReplyAndReaction(t *testing.T) {
+	client := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Chat   int64 `json:"chat_id"`
+			Thread int   `json:"message_thread_id"`
+			Reply  *struct {
+				ID       int  `json:"message_id"`
+				Fallback bool `json:"allow_sending_without_reply"`
+			} `json:"reply_parameters"`
+			ID        int `json:"message_id"`
+			Reactions []struct {
+				Type  string `json:"type"`
+				Emoji string `json:"emoji"`
+			} `json:"reaction"`
+		}
+		if err := json.UnmarshalRead(r.Body, &in); err != nil {
+			t.Error(err)
+		}
+		if strings.HasSuffix(r.URL.Path, "/setMessageReaction") {
+			if in.Chat != -8 || in.ID != 44 || len(in.Reactions) != 1 || in.Reactions[0].Emoji != "👀" || in.Reactions[0].Type != "emoji" {
+				t.Error(in)
+			}
+			_, _ = fmt.Fprint(w, `{"ok":true,"result":true}`)
+			return
+		}
+		if in.Chat < 0 && (in.Thread != 42 || in.Reply == nil || in.Reply.ID != 44 || !in.Reply.Fallback) || in.Chat > 0 && in.Reply != nil {
+			t.Error(in)
+		}
+		_, _ = fmt.Fprintf(w, `{"ok":true,"result":{"message_id":77,"chat":{"id":%d},"is_topic_message":true,"message_thread_id":42}}`, in.Chat)
+	})
+	for _, chat := range []int64{-8, 8} {
+		for _, rich := range []bool{false, true} {
+			if _, err := client.Send(t.Context(), config.Topic{ChatID: chat, TopicID: 42}, "done", SendOptions{Rich: rich, ReplyTo: new(int64(44))}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := client.React(t.Context(), -8, 44); err != nil {
+		t.Fatal(err)
+	}
+}

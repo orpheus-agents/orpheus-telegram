@@ -33,6 +33,7 @@ type Workflow struct {
 	TriggerNameRegex     string        `yaml:"trigger_name_regex"`
 	MessageBatchWindow   time.Duration `yaml:"message_batch_window"`
 	InitialContextTokens int           `yaml:"initial_context_token_budget"`
+	RequestReactions     bool          `yaml:"request_reactions"`
 	SendCommentary       bool          `yaml:"send_commentary_messages"`
 	MaxConcurrentRuns    int           `yaml:"max_concurrent_runs"`
 	Draining             bool          `yaml:"draining"`
