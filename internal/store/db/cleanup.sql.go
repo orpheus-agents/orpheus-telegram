@@ -12,6 +12,7 @@ import (
 const retireDeliveries = `-- name: RetireDeliveries :exec
 DELETE FROM deliveries AS part
 WHERE part.dialog_id = $1 AND part.generation = $2
+AND (part.kind = 'rejection' OR $3::boolean)
 AND NOT EXISTS (
     SELECT 1 FROM deliveries AS pending
     WHERE pending.bot_id = part.bot_id AND pending.kind = part.kind
@@ -27,9 +28,10 @@ AND EXISTS (
 type RetireDeliveriesParams struct {
 	DialogID   int64
 	Generation int64
+	Rollover   bool
 }
 
 func (q *Queries) RetireDeliveries(ctx context.Context, arg RetireDeliveriesParams) error {
-	_, err := q.db.Exec(ctx, retireDeliveries, arg.DialogID, arg.Generation)
+	_, err := q.db.Exec(ctx, retireDeliveries, arg.DialogID, arg.Generation, arg.Rollover)
 	return err
 }

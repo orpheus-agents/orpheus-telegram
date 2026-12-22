@@ -23,3 +23,9 @@ Use HTTPS for remote endpoints. As in the Mattermost connector,
 `ORPHEUS_BASE_URL` also accepts explicit HTTP for deployments on a
 trusted private network. HTTP exposes the token and request content to
 anyone able to read traffic on that network.
+
+Verify an unresolved clarification with the session ID that accepted it,
+the original run ID and the external message key. The current session can
+change while a receipt is outstanding. A confirmed missing session or run
+releases the binding without replaying the input. Transient errors keep
+the same lookup address for retry.
