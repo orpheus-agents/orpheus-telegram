@@ -52,7 +52,7 @@ ENV
 app() {
     mode=$1
     shift
-    docker run "$@" --network "$net" --env-file "$tmp/test.env" \
+    docker run "$@" --read-only --cap-drop=ALL --security-opt=no-new-privileges --network "$net" --env-file "$tmp/test.env" \
         -v "$PWD/workflows:/app/workflows:ro" -v "$tmp/test.crt:/test.crt:ro" "$image" "$mode"
 }
 docker run --rm --network "$net" --env-file "$tmp/test.env" "$image" migrate up
@@ -64,6 +64,11 @@ fi
 check_stop() {
     app "$1" -d --name "$net-app" >/dev/null
     wait_for api_logged "waiting $2"
+    if [ "$1" = serve ]; then
+        docker exec "$net-app" /bin/sleep 0
+        docker exec "$net-app" /orpheus-telegram healthcheck
+        docker exec "$net-api" python3 -c "import urllib.request as u; assert b'orpheus_telegram_last_poll_timestamp_seconds' in u.urlopen('http://$net-app:8080/metrics',timeout=3).read()"
+    fi
     docker stop -t 10 "$net-app" >/dev/null
     code=$(docker inspect -f '{{.State.ExitCode}}' "$net-app")
     [ "$code" = "$3" ] || { echo "$1 exited with $code, expected $3"; exit 1; }

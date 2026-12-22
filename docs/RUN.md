@@ -6,7 +6,13 @@ between processes. Startup recovery resets dialogs and cancels runs for
 bots missing from the current configuration.
 
 The connector uses long polling and needs no public HTTP endpoint.
-Disable any webhook on the same bot before starting.
+Disable any webhook on the same bot before starting. Keep the
+[system listener](PROCESS.md#system-endpoints) on a private network.
+
+When upgrading from 0.1.0, stop the old instance, run `migrate up` for
+migrations 3–5, then validate and start the new version. Review bot
+allowlists before restarting. Add bots that only supply discussion to
+`context_bot_ids`.
 
 1. Create a Telegram bot with BotFather. For group discussions, disable
    [Privacy Mode](https://core.telegram.org/bots/features#privacy-mode)
@@ -85,8 +91,10 @@ in a private env file and set `WORKFLOWS_DIR=/app/workflows`. Configure
 database and Orpheus hosts that the container can reach.
 
 ```sh
-image=retailcrm/orpheus-telegram:0.1.0
+image=retailcrm/orpheus-telegram:0.2.0
+# After make image, use the local build instead
+# image=orpheus-telegram:local
 docker run --rm --env-file .env "$image" migrate up
 docker run --rm --env-file .env -v "$PWD/workflows.local:/app/workflows:ro" "$image" validate
-docker run --rm --env-file .env -v "$PWD/workflows.local:/app/workflows:ro" "$image" serve
+docker run --rm --stop-timeout 10 --env-file .env -v "$PWD/workflows.local:/app/workflows:ro" "$image" serve
 ```

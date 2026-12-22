@@ -45,3 +45,12 @@ func TestLoadProcess(t *testing.T) {
 		})
 	}
 }
+
+func TestListenAddress(t *testing.T) {
+	for in, want := range map[string]string{"": ":8080", "[::]:8081": "[::]:8081", ":0": "", ":65536": "", "invalid": "", "127.0.0.1:1234": "127.0.0.1:1234"} {
+		t.Setenv("LISTEN_ADDR", in)
+		if got, err := ListenAddress(); got != want || (err != nil) != (want == "") {
+			t.Fatal(in, got, err)
+		}
+	}
+}

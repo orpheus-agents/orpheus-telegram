@@ -3,12 +3,14 @@ package config
 import (
 	"cmp"
 	"errors"
+	"net"
 	"os"
 	"strconv"
 	"strings"
 )
 
 type Process struct {
+	Listen          string
 	DatabaseURL     string
 	OrpheusURL      string
 	OrpheusKey      string
@@ -32,6 +34,10 @@ func LoadProcess() (Process, error) {
 		return Process{}, errors.New("MAX_REQUEST_BYTES must be between 16384 and 1048576")
 	}
 	p.MaxRequestBytes = n
+	p.Listen, err = ListenAddress()
+	if err != nil {
+		return Process{}, err
+	}
 	dir := cmp.Or(os.Getenv("WORKFLOWS_DIR"), "workflows")
 	p.Workflows, err = LoadWorkflows(dir)
 	if err != nil {
@@ -43,4 +49,14 @@ func LoadProcess() (Process, error) {
 		}
 	}
 	return p, nil
+}
+
+func ListenAddress() (string, error) {
+	addr := cmp.Or(os.Getenv("LISTEN_ADDR"), ":8080")
+	host, port, err := net.SplitHostPort(addr)
+	n, e := strconv.Atoi(port)
+	if err != nil || e != nil || n < 1 || n > 65535 || host != "" && host != "localhost" && net.ParseIP(host) == nil {
+		return "", errors.New("LISTEN_ADDR must specify a local IP or localhost and TCP port")
+	}
+	return net.JoinHostPort(host, strconv.Itoa(n)), nil
 }

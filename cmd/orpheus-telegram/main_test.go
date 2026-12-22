@@ -1,6 +1,9 @@
 package main
 
 import (
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -51,5 +54,56 @@ func TestValidateRejectsMalformedDSN(t *testing.T) {
 	t.Setenv("MAX_REQUEST_BYTES", "")
 	if err := run(t.Context(), []string{"validate"}); err == nil || err.Error() != "invalid database configuration" {
 		t.Fatal("expected sanitized database error")
+	}
+}
+
+func TestHealthcheck(t *testing.T) {
+	for _, code := range []int{200, 503, 302} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/readyz" {
+				t.Error(r.URL.Path)
+			}
+			w.WriteHeader(code)
+		}))
+		t.Setenv("LISTEN_ADDR", srv.Listener.Addr().String())
+		t.Setenv("DATABASE_URL", "")
+		err := run(t.Context(), []string{"healthcheck"})
+		srv.Close()
+		if (err == nil) != (code == 200) {
+			t.Fatal(code, err)
+		}
+	}
+}
+
+func TestLocalHealthcheck(t *testing.T) {
+	if hosts, err := probeHosts("192.0.2.15"); err == nil || len(hosts) != 0 {
+		t.Fatal("nonlocal probe", hosts)
+	}
+	addrs, err := net.InterfaceAddrs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range addrs {
+		if x, ok := a.(*net.IPNet); ok && !x.IP.IsLoopback() {
+			if _, err := probeHosts(x.IP.String()); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	l, err := new(net.ListenConfig).Listen(t.Context(), "tcp6", "[::1]:0")
+	if err != nil {
+		t.Skip("IPv6 loopback unavailable")
+	}
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }))
+	_ = srv.Listener.Close()
+	srv.Listener = l
+	srv.Start()
+	defer srv.Close()
+	_, port, _ := net.SplitHostPort(l.Addr().String())
+	for _, host := range []string{"", "::"} {
+		t.Setenv("LISTEN_ADDR", net.JoinHostPort(host, port))
+		if err := healthcheck(t.Context()); err != nil {
+			t.Fatal(host, err)
+		}
 	}
 }
