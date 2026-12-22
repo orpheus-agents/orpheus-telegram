@@ -24,6 +24,7 @@ type Policy struct {
 	Revision  string
 	MaxBytes  int
 	CanImport bool
+	allowed   func(db.Message) bool
 }
 
 func NewPolicy(w config.Workflow, maxBytes int, canImport bool) (Policy, error) {
@@ -31,7 +32,7 @@ func NewPolicy(w config.Workflow, maxBytes int, canImport bool) (Policy, error) 
 	if err != nil {
 		return Policy{}, err
 	}
-	p := Policy{w, rev, maxBytes, canImport}
+	p := Policy{Workflow: w, Revision: rev, MaxBytes: maxBytes, CanImport: canImport}
 	probe := State{BotID: 1, Workflow: w.ID, ChatID: 1, Generation: 1}
 	_, err = probe.prepare(p, conversation.CreateSession, []db.Message{{Seq: 1, Part: 1, IsTrigger: true, TelegramMessageID: 1, Body: "x"}}, conversation.Batch{First: 1, Through: 1})
 	if errors.Is(err, conversation.ErrOversize) {
@@ -59,6 +60,19 @@ func (s *State) Plan(ctx context.Context, q *db.Queries, p Policy, now time.Time
 	b := conversation.NextBatch(rows, p.Workflow.MessageBatchWindow)
 	if b.First == 0 {
 		return b, nil
+	}
+	// A revoked trigger must not select a profile or consume the
+	// authorized requests' budget. Replan after excluding its position.
+	if p.allowed != nil {
+		for _, m := range rows {
+			if m.Seq > b.Through {
+				break
+			}
+			if !p.allowed(m) {
+				store.Wake(&s.Dialog, now)
+				return conversation.Batch{}, q.ExcludeRequests(ctx, db.ExcludeRequestsParams{DialogID: s.ID, FirstSeq: m.Seq, LastSeq: m.Seq})
+			}
+		}
 	}
 	album, err := q.UnfinishedAlbum(ctx, db.UnfinishedAlbumParams{DialogID: s.ID, ProcessedThrough: s.ProcessedThrough, Through: b.Through})
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {

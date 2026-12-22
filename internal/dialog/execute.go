@@ -13,6 +13,7 @@ import (
 	"github.com/orpheus-agents/orpheus-telegram/internal/conversation"
 	"github.com/orpheus-agents/orpheus-telegram/internal/localize"
 	"github.com/orpheus-agents/orpheus-telegram/internal/orpheus"
+	"github.com/orpheus-agents/orpheus-telegram/internal/sandbox"
 	"github.com/orpheus-agents/orpheus-telegram/internal/store"
 	"github.com/orpheus-agents/orpheus-telegram/internal/store/db"
 	"github.com/orpheus-agents/orpheus-telegram/internal/telegram"
@@ -27,7 +28,9 @@ type Executor struct {
 	Routes   *config.Routes
 	Policies map[string]Policy
 	Telegram *telegram.Client
-	Box      *agentbox.Access
+	Box      interface {
+		Import(context.Context, agentbox.Target, sandbox.Manifest, sandbox.Download) error
+	}
 }
 
 func (x *Executor) locked(ctx context.Context, id int64, fn func(*db.Queries, *State) error) (State, error) {
@@ -61,29 +64,21 @@ func (x *Executor) resolve(s State, sender config.Sender) (string, bool) {
 	return x.Routes.Resolve(kind, config.Topic{ChatID: s.ChatID, TopicID: s.TopicID}, sender)
 }
 
-func (x *Executor) revoked(ctx context.Context, q *db.Queries, s State, b conversation.Batch) (int64, error) {
+func (p Policy) revoked(ctx context.Context, q *db.Queries, s State, b conversation.Batch) (bool, error) {
 	rows, err := q.NewMessages(ctx, db.NewMessagesParams{DialogID: s.ID, ProcessedThrough: b.First - 1, Through: b.Through})
 	if err != nil {
-		return 0, err
+		return false, err
 	}
 	found := false
 	for _, m := range rows {
-		if !m.IsTrigger {
-			continue
+		if m.IsTrigger {
+			if !p.allowed(m) {
+				return true, nil
+			}
+			found = true
 		}
-		if m.AuthorID == nil {
-			return m.Seq, nil
-		}
-		w, ok := x.resolve(s, config.Sender{ID: *m.AuthorID, IsBot: m.IsBot})
-		if !ok || w != s.Workflow {
-			return m.Seq, nil
-		}
-		found = true
 	}
-	if !found {
-		return b.First, nil
-	}
-	return 0, nil
+	return !found, nil
 }
 
 // Step is serialized per dialog by the scheduler. Ingestion and event
@@ -98,6 +93,7 @@ func (x *Executor) Step(ctx context.Context, id int64) (State, error) {
 }
 
 func (x *Executor) step(ctx context.Context, id int64) (State, error) {
+	var allowed, acquired bool
 	now := time.Now()
 	s, err := x.locked(ctx, id, func(q *db.Queries, s *State) error {
 		s.NextActionAt = nil
@@ -112,7 +108,15 @@ func (x *Executor) step(ctx context.Context, id int64) (State, error) {
 			}
 			return nil
 		}
-		retrying := s.Submit != nil && s.Submit.Started
+		existing := s.Submit != nil
+		retrying := existing && s.Submit.Started
+		p.allowed = func(m db.Message) bool {
+			if m.AuthorID == nil {
+				return false
+			}
+			w, ok := x.resolve(*s, config.Sender{ID: *m.AuthorID, IsBot: m.IsBot})
+			return ok && w == s.Workflow
+		}
 		b, err := s.Plan(ctx, q, p, now)
 		switch {
 		case errors.Is(err, conversation.ErrOversize):
@@ -125,27 +129,25 @@ func (x *Executor) step(ctx context.Context, id int64) (State, error) {
 			return err
 		}
 		if s.Submit != nil {
-			revoked, err := x.revoked(ctx, q, *s, s.Submit.Batch)
-			if err != nil {
-				return err
+			if existing || s.Submit.Transfer {
+				revoked, err := p.revoked(ctx, q, *s, s.Submit.Batch)
+				if err != nil {
+					return err
+				}
+				if revoked {
+					if retrying {
+						op := s.Submit.Operation
+						op.Body = nil
+						s.Cancel = &Cancellation{Operation: op}
+					}
+					return s.Rejected(ctx, q, x.Catalog, s.Submit.Operation.Key, "")
+				}
 			}
-			if revoked != 0 {
-				// A fresh batch can be replanned without the revoked position.
-				// Do not split operations whose acceptance is already uncertain.
-				if !retrying && s.Submit.Batch.First > s.ProcessedThrough {
+			allowed, acquired = x.Capacity.reserve(id, s.Workflow, p.Workflow.MaxConcurrentRuns)
+			if !allowed {
+				if !existing {
 					s.Submit = nil
-					store.Wake(&s.Dialog, now)
-					return q.ExcludeRequests(ctx, db.ExcludeRequestsParams{DialogID: id, FirstSeq: revoked, LastSeq: revoked})
 				}
-				if retrying {
-					op := s.Submit.Operation
-					op.Body = nil
-					s.Cancel = &Cancellation{Operation: op}
-				}
-				return s.Rejected(ctx, q, x.Catalog, s.Submit.Operation.Key, "")
-			}
-			if !x.Capacity.reserve(id, s.Workflow, p.Workflow.MaxConcurrentRuns) {
-				s.Submit = nil
 				store.Wake(&s.Dialog, now.Add(time.Second))
 				return nil
 			}
@@ -156,6 +158,9 @@ func (x *Executor) step(ctx context.Context, id int64) (State, error) {
 		return nil
 	})
 	if err != nil {
+		if acquired {
+			x.Capacity.release(id)
+		}
 		return State{}, err
 	}
 	if s.Cancel != nil {
@@ -171,7 +176,7 @@ func (x *Executor) step(ctx context.Context, id int64) (State, error) {
 		})
 	}
 	p := x.Policies[s.Workflow]
-	if s.Submit == nil || p.Workflow.Draining {
+	if !allowed || s.Submit == nil || p.Workflow.Draining {
 		return s, nil
 	}
 	sub := s.Submit
@@ -180,7 +185,13 @@ func (x *Executor) step(ctx context.Context, id int64) (State, error) {
 		return x.reconcile(ctx, s)
 	}
 	if sub.Import != nil {
+		current := func(ctx context.Context) (bool, error) {
+			return db.New(x.DB).CurrentSubmission(ctx, db.CurrentSubmissionParams{ID: id, Generation: s.Generation, OperationKey: op.Key.String()})
+		}
 		target := agentbox.Target{ID: s.Session.SandboxID, Workspace: s.Session.Workspace, Check: func(ctx context.Context) (bool, error) {
+			if ok, err := current(ctx); err != nil || !ok {
+				return false, err
+			}
 			r, err := x.Core.Run(ctx, op.SessionID, op.RunID)
 			return r.Status == api.RunStatusRunning, err
 		}}
@@ -188,10 +199,16 @@ func (x *Executor) step(ctx context.Context, id int64) (State, error) {
 			return x.reconcile(ctx, s)
 		}
 		if err := x.Box.Import(ctx, target, *sub.Import, x.Telegram.Download); err != nil {
+			if ok, e := current(ctx); e != nil || !ok {
+				return State{}, e
+			}
 			if !errors.Is(err, agentbox.ErrInactive) {
 				return s, err
 			}
 			return x.reconcile(ctx, s)
+		}
+		if ok, err := current(ctx); err != nil || !ok {
+			return State{}, err
 		}
 	}
 	if ctx.Err() != nil {
@@ -222,6 +239,9 @@ func (x *Executor) step(ctx context.Context, id int64) (State, error) {
 		case "session_unavailable", "token_limit_exceeded", "multiple_runs_not_allowed", "session_not_found":
 			if op.SessionID != uuid.Nil {
 				current.Session.SandboxState = "unavailable"
+				if e.Code == "session_not_found" {
+					current.Session.Latest.Status = "failed"
+				}
 				current.Submit = nil
 				store.Wake(&current.Dialog, time.Now())
 				return nil
@@ -262,8 +282,18 @@ func (x *Executor) reconcile(ctx context.Context, s State) (State, error) {
 		if a.RunID != uuid.Nil {
 			return current.Accepted(ctx, q, op.Key, a)
 		}
+		if op.RunID == uuid.Nil {
+			// A changed workflow must not replay old credentials or open a
+			// second session on a new key after an uncertain admission.
+			if !current.Submit.Searched {
+				current.Submit.Searched = true
+				store.Wake(&current.Dialog, time.Now().Add(3*time.Second))
+				return nil
+			}
+			return current.Rejected(ctx, q, x.Catalog, op.Key, localize.RequestRejected)
+		}
 		current.Submit = nil
-		if op.RunID != uuid.Nil && current.Session.Latest.ID == op.RunID.String() {
+		if current.Active() && current.Session.Latest.ID == op.RunID.String() {
 			current.Session.Latest.Status = "finalizing"
 		}
 		store.Wake(&current.Dialog, time.Now())

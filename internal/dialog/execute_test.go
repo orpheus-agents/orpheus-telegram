@@ -1,6 +1,7 @@
 package dialog
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"net/http"
@@ -8,6 +9,10 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/orpheus-agents/orpheus-telegram/internal/agentbox"
+	"github.com/orpheus-agents/orpheus-telegram/internal/conversation"
+	"github.com/orpheus-agents/orpheus-telegram/internal/sandbox"
 
 	"github.com/google/uuid"
 	"github.com/mymmrac/telego"
@@ -127,7 +132,7 @@ func TestAdmissionLoop(t *testing.T) {
 }
 
 func TestDefinitiveConflict(t *testing.T) {
-	for _, code := range []string{"idempotency_conflict", "unknown_service", "token_limit_exceeded"} {
+	for _, code := range []string{"idempotency_conflict", "unknown_service", "session_not_found", "token_limit_exceeded"} {
 		t.Run(code, func(t *testing.T) {
 			pool := database(t)
 			ctx := t.Context()
@@ -168,13 +173,17 @@ func TestDefinitiveConflict(t *testing.T) {
 			if err != nil || len(ids) != 1 {
 				t.Fatal(err)
 			}
-			if code == "token_limit_exceeded" {
+			if code == "token_limit_exceeded" || code == "session_not_found" {
 				row, err := q.LockDialogByID(ctx, ids[0])
 				if err != nil {
 					t.Fatal(err)
 				}
 				s := State{Dialog: row, Session: Snapshot{ID: uuid.NewString(), Revision: p.Revision, MaxTokens: 1000, AllowMultipleRuns: true}}
 				s.Session.Latest.Status = "completed"
+				if code == "session_not_found" {
+					s.Session.Latest.Status = "running"
+					s.Session.Latest.ID = uuid.NewString()
+				}
 				if err := s.Save(ctx, q); err != nil {
 					t.Fatal(err)
 				}
@@ -183,8 +192,8 @@ func TestDefinitiveConflict(t *testing.T) {
 			if err != nil || s.Submit != nil {
 				t.Fatal(err)
 			}
-			if code == "token_limit_exceeded" {
-				if s.ProcessedThrough != 0 || s.Session.SandboxState != "unavailable" {
+			if code == "token_limit_exceeded" || code == "session_not_found" {
+				if s.Active() || s.ProcessedThrough != 0 || s.Session.SandboxState != "unavailable" {
 					t.Fatal("did not preserve input")
 				}
 			} else if s.ProcessedThrough != 1 {
@@ -213,6 +222,9 @@ func TestQueuedPermissionChange(t *testing.T) {
 	var page []telego.Update
 	for i, user := range []int64{8, 7} {
 		m := &telego.Message{MessageID: i + 1, Date: now.Add(-time.Minute).Unix(), Chat: telego.Chat{ID: -1, Type: telego.ChatTypeGroup}, From: &telego.User{ID: user}, Text: fmt.Sprintf("request-%d", user)}
+		if user == 8 {
+			m.Text += strings.Repeat("x", 3500)
+		}
 		page = append(page, telego.Update{UpdateID: i + 1, Message: m})
 	}
 	if _, err := in.Accept(ctx, page, telegram.Cursor{Offset: 3, LastUpdate: now}); err != nil {
@@ -252,4 +264,139 @@ func TestQueuedPermissionChange(t *testing.T) {
 		}
 	}
 	t.Fatal("authorized request was lost")
+}
+
+func dispatchFixture(t *testing.T) (*Executor, State) {
+	t.Helper()
+	pool := database(t)
+	q, s, c := queuedPool(t, pool)
+	p := testPolicy(t)
+	routes, err := config.NewRoutes(9, []config.Workflow{p.Workflow})
+	if err != nil {
+		t.Fatal(err)
+	}
+	x := &Executor{DB: pool, Catalog: c, Routes: routes, Policies: map[string]Policy{"ops": p}, Capacity: &Capacity{}}
+	if err := s.Save(t.Context(), q); err != nil {
+		t.Fatal(err)
+	}
+	return x, s
+}
+
+func TestRollbackReleasesSlot(t *testing.T) {
+	ctx := t.Context()
+	x, s := dispatchFixture(t)
+	if _, err := x.DB.Exec(ctx, "ALTER TABLE dialogs ADD CONSTRAINT force_rollback CHECK(pending_operation IS NULL)"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := x.Step(ctx, s.ID); err == nil || !strings.Contains(err.Error(), "force_rollback") {
+		t.Fatal(err)
+	}
+	if ok, _ := x.Capacity.reserve(s.ID+1, "ops", 1); !ok {
+		t.Fatal("slot leaked on rollback")
+	}
+}
+
+func clarification(x *Executor, s *State) {
+	sid, rid := uuid.New(), uuid.New()
+	s.Session.ID = sid.String()
+	s.Session.Latest = conversation.Run{ID: rid.String(), Status: "running"}
+	s.Submit = &Submission{Operation: orpheus.Operation{Key: uuid.New(), SessionID: sid, RunID: rid}, Batch: conversation.Batch{First: 1, Through: 1}, Revision: x.Policies["ops"].Revision, Started: true}
+}
+
+type stopImport struct{ stop func() }
+
+func (f stopImport) Import(context.Context, agentbox.Target, sandbox.Manifest, sandbox.Download) error {
+	f.stop()
+	return nil
+}
+
+func TestResetDuringImport(t *testing.T) {
+	ctx := t.Context()
+	x, s := dispatchFixture(t)
+	clarification(x, &s)
+	s.Submit.Import = &sandbox.Manifest{}
+	if err := s.Save(ctx, db.New(x.DB)); err != nil {
+		t.Fatal(err)
+	}
+	x.Telegram = &telegram.Client{}
+	stopped := false
+	x.Box = stopImport{func() {
+		_, err := x.locked(ctx, s.ID, func(q *db.Queries, current *State) error {
+			_, e := current.Stop(ctx, q, true, time.Now())
+			return e
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		stopped = true
+	}}
+	// No client is installed. A POST after the reset would panic.
+	if _, err := x.Step(ctx, s.ID); err != nil || !stopped {
+		t.Fatal(err)
+	}
+}
+
+func TestTerminalDuringLookup(t *testing.T) {
+	ctx := t.Context()
+	x, s := dispatchFixture(t)
+	clarification(x, &s)
+	if err := s.Save(ctx, db.New(x.DB)); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, err := x.locked(ctx, s.ID, func(_ *db.Queries, current *State) error {
+			current.Session.Latest.Status = "completed"
+			return nil
+		})
+		if err != nil {
+			t.Error(err)
+		}
+		_, _ = io.WriteString(w, `{"items":[],"next_cursor":null}`)
+	}))
+	defer srv.Close()
+	var err error
+	x.Core, err = orpheus.New(srv.URL, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := x.reconcile(ctx, s)
+	if err != nil || got.Session.Latest.Status != "completed" || got.Submit != nil {
+		t.Fatal(got.Session, err)
+	}
+}
+
+func TestLateAcceptanceAfterRevisionChange(t *testing.T) {
+	ctx := t.Context()
+	x, s := dispatchFixture(t)
+	sid, rid, key := uuid.New(), uuid.New(), uuid.New()
+	s.Submit = &Submission{Operation: orpheus.Operation{Key: key, ExternalKey: "old"}, Batch: conversation.Batch{First: 1, Through: 1}, Revision: "old", Started: true}
+	if err := s.Save(ctx, db.New(x.DB)); err != nil {
+		t.Fatal(err)
+	}
+	first := true
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "GET" {
+			t.Error("replayed after revision change")
+		}
+		if first {
+			first = false
+			_, _ = io.WriteString(w, `{"items":[],"next_cursor":null}`)
+			return
+		}
+		_, _ = fmt.Fprintf(w, `{"items":[{"id":"%s","session_id":"%s","input_fingerprint":"%s","status":"running"}],"next_cursor":null}`, rid, sid, key)
+	}))
+	defer srv.Close()
+	var err error
+	x.Core, err = orpheus.New(srv.URL, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := x.Step(ctx, s.ID)
+	if err != nil || got.Submit == nil || got.Submit.Operation.Key != key {
+		t.Fatal(err)
+	}
+	got, err = x.Step(ctx, s.ID)
+	if err != nil || got.Session.ID != sid.String() || got.Submit != nil {
+		t.Fatal(err)
+	}
 }

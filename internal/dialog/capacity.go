@@ -12,9 +12,9 @@ type Capacity struct {
 	counts map[string]int
 }
 
-func (c *Capacity) reserve(id int64, workflow string, limit int) bool {
+func (c *Capacity) reserve(id int64, workflow string, limit int) (allowed, acquired bool) {
 	if c == nil {
-		return true
+		return true, false
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -23,14 +23,14 @@ func (c *Capacity) reserve(id int64, workflow string, limit int) bool {
 		c.counts = make(map[string]int)
 	}
 	if _, ok := c.owners[id]; ok {
-		return true
+		return true, false
 	}
 	if limit > 0 && c.counts[workflow] >= limit {
-		return false
+		return false, false
 	}
 	c.owners[id] = workflow
 	c.counts[workflow]++
-	return true
+	return true, true
 }
 
 func (c *Capacity) release(id int64) {

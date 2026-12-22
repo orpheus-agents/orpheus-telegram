@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/orpheus-agents/orpheus-telegram/internal/config"
 	"github.com/orpheus-agents/orpheus-telegram/internal/conversation"
 	"github.com/orpheus-agents/orpheus-telegram/internal/localize"
@@ -16,13 +17,18 @@ import (
 
 func queued(t *testing.T) (*db.Queries, State, *localize.Catalog) {
 	t.Helper()
+	return queuedPool(t, database(t))
+}
+
+func queuedPool(t *testing.T, pool *pgxpool.Pool) (*db.Queries, State, *localize.Catalog) {
+	t.Helper()
 	ctx := t.Context()
 	t.Setenv("TELEGRAM_LANGUAGE", "en")
 	c, err := localize.Load()
 	if err != nil {
 		t.Fatal(err)
 	}
-	q := db.New(database(t))
+	q := db.New(pool)
 	if err := q.EnsureBot(ctx, 9); err != nil {
 		t.Fatal(err)
 	}
