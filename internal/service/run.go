@@ -12,23 +12,28 @@ import (
 	"github.com/orpheus-agents/orpheus-telegram/internal/localize"
 	"github.com/orpheus-agents/orpheus-telegram/internal/orpheus"
 	"github.com/orpheus-agents/orpheus-telegram/internal/telegram"
+	"github.com/orpheus-agents/orpheus-telegram/internal/telemetry"
 )
 
 // Run validates every bot and workflow before touching stored routes.
 func Run(ctx context.Context, p config.Process, catalog *localize.Catalog) error {
-	pool, err := pgxpool.New(ctx, p.DatabaseURL)
-	if err != nil {
-		return errors.New("invalid database configuration")
-	}
-	defer pool.Close()
-	if err := pool.Ping(ctx); err != nil {
-		return errors.New("cannot reach Telegram connector database")
-	}
-	w, err := prepare(ctx, p, catalog, pool)
-	if err != nil {
-		return err
-	}
-	return w.run(ctx)
+	sys := &system{metrics: telemetry.New()}
+	return sys.serve(ctx, p.Listen, func(ctx context.Context) error {
+		pool, err := pgxpool.New(ctx, p.DatabaseURL)
+		if err != nil {
+			return errors.New("invalid database configuration")
+		}
+		defer pool.Close()
+		if err := pool.Ping(ctx); err != nil {
+			return errors.New("cannot reach Telegram connector database")
+		}
+		w, err := prepare(ctx, p, catalog, pool)
+		if err != nil {
+			return err
+		}
+		w.system = sys
+		return w.run(ctx)
+	})
 }
 
 // Validate builds the same routers and policies as Run without starting

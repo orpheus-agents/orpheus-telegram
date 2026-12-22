@@ -35,6 +35,7 @@ type bot struct {
 }
 
 type workers struct {
+	system                *system
 	pool                  *pgxpool.Pool
 	bots                  map[int64]bot
 	orphan                *dialog.Executor
@@ -64,6 +65,9 @@ func (w *workers) run(ctx context.Context) error {
 	}
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
+	if w.system != nil {
+		w.observe(ctx)
+	}
 	for id, b := range w.bots {
 		b.inbox.OnStop = w.interrupt
 		b.inbox.OnMigration = w.outbound.drop
@@ -76,6 +80,9 @@ func (w *workers) run(ctx context.Context) error {
 	ticker := time.NewTicker(250 * time.Millisecond)
 	defer ticker.Stop()
 	defer w.group.Wait()
+	if w.system != nil {
+		defer w.system.ready.Store(false)
+	}
 	for ctx.Err() == nil {
 		if err := w.schedule(ctx); err != nil && ctx.Err() == nil {
 			slog.ErrorContext(ctx, "Failed to read Telegram work queues")
@@ -102,6 +109,9 @@ func (w *workers) poll(ctx context.Context, id int64, b bot) error {
 					w.outbound.enqueue(ctx, id, out)
 					w.notify()
 				}
+			}
+			if err == nil && w.system != nil {
+				w.system.metrics.Poll.WithLabelValues(w.system.slots[id]).SetToCurrentTime()
 			}
 		}
 		if err != nil && ctx.Err() == nil {

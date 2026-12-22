@@ -63,7 +63,8 @@ type Sender interface {
 // Dispatch verifies a due candidate under the dialog lock, records the
 // attempt, then sends outside the transaction. The lease exceeds the
 // Telegram HTTP timeout. A crash can duplicate only an unconfirmed part.
-func Dispatch(ctx context.Context, pool *pgxpool.Pool, client Sender, candidate db.Delivery) error {
+func Dispatch(ctx context.Context, pool *pgxpool.Pool, client Sender, candidate db.Delivery, metrics *telemetry.Metrics) error {
+	var retired bool
 	var attempt db.Delivery
 	var workflow string
 	var topic config.Topic
@@ -72,6 +73,7 @@ func Dispatch(ctx context.Context, pool *pgxpool.Pool, client Sender, candidate 
 			return nil
 		}
 		if p.Attempts >= maxAttempts {
+			retired = true
 			return finish(ctx, q, p, nil, nil, true)
 		}
 		topic = config.Topic{ChatID: d.ChatID, TopicID: d.TopicID}
@@ -80,8 +82,14 @@ func Dispatch(ctx context.Context, pool *pgxpool.Pool, client Sender, candidate 
 		attempt.Attempts++
 		return q.AttemptPart(ctx, db.AttemptPartParams{BotID: p.BotID, Kind: p.Kind, SourceID: p.SourceID, Part: p.Part, RetryAt: new(time.Now().Add(time.Minute))})
 	})
+	if err == nil && retired && metrics != nil {
+		metrics.Undeliverable.Inc()
+	}
 	if err != nil || attempt.Part == 0 {
 		return err
+	}
+	if metrics != nil && attempt.Attempts > 1 {
+		metrics.Retries.Inc()
 	}
 	id, sendErr := client.Send(ctx, topic, attempt.Body, telegram.SendOptions{Rich: attempt.Rich, ReplyTo: attempt.ReplyTo, Silent: attempt.Kind == "message" && !attempt.IsFinal})
 	log := slog.With("bot_id", attempt.BotID, "chat_id", telemetry.Chat(topic.ChatID), "topic_id", topic.TopicID, "workflow", workflow, "dialog_id", attempt.DialogID, "source_id", uuid.UUID(attempt.SourceID.Bytes), "part", attempt.Part, "attempt", attempt.Attempts)
@@ -91,6 +99,9 @@ func Dispatch(ctx context.Context, pool *pgxpool.Pool, client Sender, candidate 
 	if sendErr == nil {
 		log.InfoContext(ctx, "Telegram send", "result", "sent", "message_id", id)
 	} else {
+		if metrics != nil {
+			metrics.Errors.Inc()
+		}
 		reason := "transport"
 		code := 0
 		if e, ok := errors.AsType[*telegram.APIError](sendErr); ok {
@@ -104,13 +115,14 @@ func Dispatch(ctx context.Context, pool *pgxpool.Pool, client Sender, candidate 
 	// Commit the result even when shutdown races a successful send.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
-	return locked(ctx, pool, attempt, func(q *db.Queries, d db.Dialog, p db.Delivery) error {
+	err = locked(ctx, pool, attempt, func(q *db.Queries, d db.Dialog, p db.Delivery) error {
 		if p.Attempts != attempt.Attempts || p.RetryAt == nil {
 			return nil
 		}
 		if sendErr != nil {
 			delay, permanent := retry(&p, sendErr)
 			if permanent || p.Attempts >= maxAttempts {
+				retired = true
 				return finish(ctx, q, p, nil, nil, true)
 			}
 			return finish(ctx, q, p, nil, new(time.Now().Add(delay)), false)
@@ -132,6 +144,10 @@ func Dispatch(ctx context.Context, pool *pgxpool.Pool, client Sender, candidate 
 		}
 		return q.ActivatePart(ctx, db.ActivatePartParams{BotID: p.BotID, Kind: p.Kind, SourceID: p.SourceID, Part: p.Part + 1})
 	})
+	if err == nil && retired && metrics != nil {
+		metrics.Undeliverable.Inc()
+	}
+	return err
 }
 
 func locked(ctx context.Context, pool *pgxpool.Pool, c db.Delivery, fn func(*db.Queries, db.Dialog, db.Delivery) error) error {

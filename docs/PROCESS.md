@@ -41,3 +41,28 @@ Routing decisions after route lookup, accepted runs and sends include
 their queued sends by `run_id`, even when a later run has started. A send's
 `source_id` identifies the outbox item. Its `message_id` is the Telegram
 receipt. Pre-upgrade rows and local notices without a run omit `run_id`.
+
+## System endpoints
+
+Keep `LISTEN_ADDR` (default `:8080`) private. The listener serves only probes
+and metrics. Bind to a local IP and TCP port, or use `:port` for all interfaces.
+
+| GET | Result |
+| --- | --- |
+| `/healthz`, `/health` | 200 while the server is running |
+| `/readyz`, `/ready` | 503 during initialization and shutdown, 200 after recovery |
+| `/metrics` | Prometheus metrics for Go, the process and the connector |
+
+The image runs `orpheus-telegram healthcheck` against local readiness.
+Probes make no dependency calls. Use a single replica with no overlap
+between deployments. Send SIGTERM and allow time for workers to stop.
+
+Connector metrics use the prefix `orpheus_telegram_`.
+
+- `last_poll_timestamp_seconds` records successful polls including empty
+  responses. Match the numeric slot with the bot in startup logs.
+- `pending_inputs`, `oldest_input_age_seconds` and `active_run_slots` are
+  sampled every 15 seconds. Slots include pending admissions and cancellations.
+  Check `queue_sample_timestamp_seconds` before using the last queue sample.
+- `delivery_errors_total`, `delivery_retries_total` and `undeliverable_total`
+  count failed sends, repeated attempts and retired parts of queued messages.

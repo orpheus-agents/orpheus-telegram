@@ -1,3 +1,5 @@
+FROM busybox:1.37.0-musl AS sleep
+
 FROM --platform=$BUILDPLATFORM golang:1.27.5-bookworm AS build
 WORKDIR /app
 COPY go.mod go.sum ./
@@ -12,7 +14,10 @@ RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache
 
 FROM gcr.io/distroless/static-debian12:nonroot
 WORKDIR /app
+COPY --from=sleep /bin/sleep /bin/sleep
 COPY --from=build /orpheus-telegram /orpheus-telegram
 USER 65532:65532
+EXPOSE 8080
+HEALTHCHECK --interval=10s --timeout=5s --start-period=10s CMD ["/orpheus-telegram", "healthcheck"]
 ENTRYPOINT ["/orpheus-telegram"]
 CMD ["serve"]

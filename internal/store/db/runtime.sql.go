@@ -62,6 +62,25 @@ func (q *Queries) DueSends(ctx context.Context, skipped []int64) ([]DueSendsRow,
 	return items, nil
 }
 
+const queueStats = `-- name: QueueStats :one
+SELECT count(*) AS waiting,
+       COALESCE(extract(epoch FROM min(m.sent_at)), 0)::double precision AS oldest
+FROM messages m JOIN dialogs d ON d.id = m.dialog_id
+WHERE m.is_trigger AND NOT m.excluded AND m.seq > d.processed_through
+`
+
+type QueueStatsRow struct {
+	Waiting int64
+	Oldest  float64
+}
+
+func (q *Queries) QueueStats(ctx context.Context) (QueueStatsRow, error) {
+	row := q.db.QueryRow(ctx, queueStats)
+	var i QueueStatsRow
+	err := row.Scan(&i.Waiting, &i.Oldest)
+	return i, err
+}
+
 const ready = `-- name: Ready :many
 SELECT id, bot_id FROM dialogs WHERE next_action_at <= now()
 ORDER BY next_action_at, id LIMIT 64

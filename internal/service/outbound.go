@@ -14,6 +14,7 @@ import (
 	"github.com/orpheus-agents/orpheus-telegram/internal/dialog"
 	"github.com/orpheus-agents/orpheus-telegram/internal/store/db"
 	"github.com/orpheus-agents/orpheus-telegram/internal/telegram"
+	"github.com/orpheus-agents/orpheus-telegram/internal/telemetry"
 )
 
 type address struct {
@@ -95,6 +96,10 @@ func (w *workers) scheduleReplies(ctx context.Context) {
 
 func (w *workers) scheduleSends(ctx context.Context, q *db.Queries) error {
 	w.scheduleReplies(ctx)
+	var metrics *telemetry.Metrics
+	if w.system != nil {
+		metrics = w.system.metrics
+	}
 	// Scan past a burst in one dialog without sorting the entire outbox.
 	skipped := make([]int64, 0, 64)
 	for scheduled := 0; scheduled < 64; {
@@ -126,7 +131,7 @@ func (w *workers) scheduleSends(ctx context.Context, q *db.Queries) error {
 				defer w.outbound.busy.Delete(key)
 				defer w.sends.Delete(part.DialogID)
 				defer stop()
-				if err := delivery.Dispatch(send, w.pool, b.client, part); err != nil && ctx.Err() == nil {
+				if err := delivery.Dispatch(send, w.pool, b.client, part, metrics); err != nil && ctx.Err() == nil {
 					slog.WarnContext(ctx, "Telegram delivery failed", "dialog_id", part.DialogID)
 					return
 				}

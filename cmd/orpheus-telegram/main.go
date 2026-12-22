@@ -5,9 +5,12 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net"
+	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"github.com/orpheus-agents/orpheus-telegram/internal/config"
 	"github.com/orpheus-agents/orpheus-telegram/internal/localize"
@@ -31,6 +34,9 @@ func main() {
 }
 
 func run(ctx context.Context, args []string) error {
+	if len(args) == 1 && args[0] == "healthcheck" {
+		return healthcheck(ctx)
+	}
 	if len(args) == 2 && args[0] == "migrate" && (args[1] == "up" || args[1] == "down") {
 		dsn := os.Getenv("DATABASE_URL")
 		if dsn == "" {
@@ -42,7 +48,7 @@ func run(ctx context.Context, args []string) error {
 		return nil
 	}
 	if len(args) > 1 || len(args) == 1 && args[0] != "validate" && args[0] != "serve" {
-		return errors.New("usage: orpheus-telegram [serve | validate | migrate up | migrate down]")
+		return errors.New("usage: orpheus-telegram [serve | validate | healthcheck | migrate up | migrate down]")
 	}
 	c, err := localize.Load()
 	if err != nil {
@@ -60,6 +66,34 @@ func run(ctx context.Context, args []string) error {
 	}
 	if err := service.Run(ctx, p, c); err != nil && ctx.Err() == nil {
 		return errors.New("failed to start Telegram connector, check credentials, routes and database migrations")
+	}
+	return nil
+}
+
+func healthcheck(ctx context.Context) error {
+	addr, err := config.ListenAddress()
+	if err != nil {
+		return err
+	}
+	host, port, _ := net.SplitHostPort(addr)
+	switch host {
+	case "", "0.0.0.0":
+		host = "127.0.0.1"
+	case "::":
+		host = "::1"
+	}
+	client := http.Client{Timeout: 3 * time.Second, Transport: &http.Transport{}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+net.JoinHostPort(host, port)+"/readyz", nil)
+	if err != nil {
+		return errors.New("invalid healthcheck address")
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return errors.New("cannot reach connector")
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return errors.New("connector is not ready")
 	}
 	return nil
 }

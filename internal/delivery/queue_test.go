@@ -3,6 +3,7 @@ package delivery
 import (
 	"context"
 	"errors"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -12,6 +13,7 @@ import (
 	"github.com/orpheus-agents/orpheus-telegram/internal/config"
 	"github.com/orpheus-agents/orpheus-telegram/internal/store/db"
 	"github.com/orpheus-agents/orpheus-telegram/internal/telegram"
+	"github.com/orpheus-agents/orpheus-telegram/internal/telemetry"
 	"github.com/orpheus-agents/orpheus-telegram/internal/testdb"
 	"github.com/orpheus-agents/orpheus-telegram/migrations"
 )
@@ -68,10 +70,11 @@ func TestDelivery(t *testing.T) {
 		}
 		return p[0]
 	}
+	metrics := telemetry.New()
 	var client stub
 	send := func(p db.Delivery) {
 		t.Helper()
-		if err := Dispatch(ctx, pool, &client, p); err != nil {
+		if err := Dispatch(ctx, pool, &client, p, metrics); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -140,6 +143,13 @@ func TestDelivery(t *testing.T) {
 		}
 	}
 	due(0)
+	rec := httptest.NewRecorder()
+	metrics.Handler.ServeHTTP(rec, httptest.NewRequest("GET", "/metrics", nil))
+	for _, line := range []string{"delivery_errors_total 5", "delivery_retries_total 3", "undeliverable_total 2"} {
+		if !strings.Contains(rec.Body.String(), "orpheus_telegram_"+line+"\n") {
+			t.Fatal(line)
+		}
+	}
 	stage(uuid.New(), "stale", true)
 	client.send = func(string, bool) (int64, error) {
 		_, err := pool.Exec(ctx, "UPDATE dialogs SET generation=generation+1")
@@ -162,7 +172,7 @@ func TestDelivery(t *testing.T) {
 	worker, cancel := context.WithCancel(ctx)
 	defer cancel()
 	client.send = func(string, bool) (int64, error) { cancel(); return 15, nil }
-	if err := Dispatch(worker, pool, &client, part); err != nil {
+	if err := Dispatch(worker, pool, &client, part, metrics); err != nil {
 		t.Fatal(err)
 	}
 	due(0)

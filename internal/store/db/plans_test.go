@@ -80,6 +80,12 @@ func TestPlans(t *testing.T) {
 		if stage == "after" {
 			explain(dueSends, []int64{100, 200})
 			explain(discardProgress, 100, 1)
+			explain(queueStats)
+			if _, err := c.Exec(ctx, "INSERT INTO retired_groups SELECT 1, -i FROM generate_series(1,10000) i; ANALYZE retired_groups"); err != nil {
+				t.Fatal(err)
+			}
+			explain(lockCursor, 1, []int64{-1, -42, -20000})
+			explain(discardStaleProgress)
 		}
 		explain(albumTail, 42, "album", 0)
 		explain(protectedPosition, 42, now, 0)

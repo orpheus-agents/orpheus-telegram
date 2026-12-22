@@ -1,6 +1,8 @@
 package main
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -51,5 +53,23 @@ func TestValidateRejectsMalformedDSN(t *testing.T) {
 	t.Setenv("MAX_REQUEST_BYTES", "")
 	if err := run(t.Context(), []string{"validate"}); err == nil || err.Error() != "invalid database configuration" {
 		t.Fatal("expected sanitized database error")
+	}
+}
+
+func TestHealthcheck(t *testing.T) {
+	for _, code := range []int{200, 503, 302} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/readyz" {
+				t.Error(r.URL.Path)
+			}
+			w.WriteHeader(code)
+		}))
+		t.Setenv("LISTEN_ADDR", srv.Listener.Addr().String())
+		t.Setenv("DATABASE_URL", "")
+		err := run(t.Context(), []string{"healthcheck"})
+		srv.Close()
+		if (err == nil) != (code == 200) {
+			t.Fatal(code, err)
+		}
 	}
 }

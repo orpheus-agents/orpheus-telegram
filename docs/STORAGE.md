@@ -92,3 +92,6 @@ commit the retirement, reset and cursor together. On each page the cursor
 query checks group IDs against the composite primary key. Delayed messages
 cannot restart old work after a restart. The optional delivery run ID
 belongs to the event that created the part and survives retries.
+
+The background queue sample uses `messages_triggers` to find pending
+requests. The plan fixture selected 1,000 triggers from 1,010,000 messages.

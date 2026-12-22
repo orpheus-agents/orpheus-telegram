@@ -44,3 +44,9 @@ func (c *Capacity) release(id int64) {
 		c.counts[owner]--
 	}
 }
+
+func (c *Capacity) Reserved() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return len(c.owners)
+}
