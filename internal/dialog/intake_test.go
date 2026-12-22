@@ -100,3 +100,31 @@ func TestPageTransaction(t *testing.T) {
 	next(telego.Update{MyChatMember: &telego.ChatMemberUpdated{Chat: chat, NewChatMember: &telego.ChatMemberBanned{}}})
 	check(2, 0, 0)
 }
+
+func TestWorkflowHistoryBudget(t *testing.T) {
+	ctx := t.Context()
+	pool := database(t)
+	t.Setenv("TELEGRAM_LANGUAGE", "en")
+	catalog, err := localize.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := config.Workflow{ID: "ops", AllowedChatIDs: []int64{-1}, AllowedUserIDs: []int64{7}, InitialContextTokens: 30, StartOnMention: true}
+	in, err := NewInbox(pool, telego.User{ID: 99, Username: "OpsBot"}, []config.Workflow{w}, catalog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	var page []telego.Update
+	for id := 1; id <= 5; id++ {
+		m := &telego.Message{MessageID: id, Date: now.Unix(), From: &telego.User{ID: 8, FirstName: "B"}, Chat: telego.Chat{ID: -1, Type: telego.ChatTypeGroup}, Text: "x"}
+		page = append(page, telego.Update{UpdateID: id, Message: m})
+	}
+	if _, err := in.Accept(ctx, page, telegram.Cursor{Offset: 6, LastUpdate: now}); err != nil {
+		t.Fatal(err)
+	}
+	var first, count int
+	if err := pool.QueryRow(ctx, "SELECT min(seq),count(*) FROM messages").Scan(&first, &count); err != nil || count != 2 || first != 4 {
+		t.Fatal(first, count, err)
+	}
+}
