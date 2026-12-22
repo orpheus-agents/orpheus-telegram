@@ -40,16 +40,27 @@ Check empty and busy queues, a long discussion with no requests, and an
 album lookup with no match. Run writes in a transaction and roll it back.
 
 The due queues use `dialogs_due` and `deliveries_due`. Recent history
-uses the message primary key in reverse order. Three partial indexes
-cover sparse lookups in a long dialog.
+uses the message primary key in reverse order.
 
-| Index | Lookup |
+Four partial indexes cover two sparse lookups.
+
+| Query | Plan after migration 2 |
 | --- | --- |
-| `messages_triggers` | First pending requests in sequence order |
-| `messages_pending` | Clarifications awaiting a delivery decision |
-| `messages_albums` | Last allocated part of an album, including excluded parts |
+| `AlbumTail` | Backward index-only scan on `messages_albums`, including excluded parts |
+| `ProtectedPosition` | BitmapOr of `messages_triggers`, `messages_ready` and `messages_pending` |
 
-On PostgreSQL 16 with 100,000 dialogs and 1,010,000 messages, each
-unsuccessful lookup in a 10,010-message dialog filtered out all 10,010
-rows before the second migration. With the partial indexes, each plan
-filtered out zero rows. The planner can choose other scans for small tables.
+Reproduce the comparison on PostgreSQL 16 with `make test-integration`,
+then run the following command while the disposable database is up.
+
+```sh
+docker compose run --rm --no-deps tools env \
+  TEST_DATABASE_URL='postgres://tester:localtest@test-db/telegram_test?sslmode=disable' \
+  TEST_QUERY_PLANS=1 go test -count=1 -v -run '^TestPlans$' ./internal/store/db
+```
+
+The test uses the generated SQL with 100,000 dialogs and 1,010,000
+messages. Dialog 42 has 10,010 ordinary messages. Both queries start
+at position zero and find no matching rows. Before migration 2 both
+primary key scans discarded 10,010 rows each. After migration neither
+plan discarded a row. Plans depend on table statistics and PostgreSQL
+version. Compare the actual plans when changing a query or index.
