@@ -12,6 +12,7 @@ import (
 	"github.com/orpheus-agents/orpheus-telegram/internal/conversation"
 	"github.com/orpheus-agents/orpheus-telegram/internal/localize"
 	"github.com/orpheus-agents/orpheus-telegram/internal/orpheus"
+	"github.com/orpheus-agents/orpheus-telegram/internal/sandbox"
 	"github.com/orpheus-agents/orpheus-telegram/internal/store"
 	"github.com/orpheus-agents/orpheus-telegram/internal/store/db"
 )
@@ -32,6 +33,8 @@ type Snapshot struct {
 }
 
 type Submission struct {
+	Import    *sandbox.Manifest
+	From      int64
 	Started   bool
 	Operation orpheus.Operation
 	Batch     conversation.Batch

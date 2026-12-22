@@ -1,0 +1,106 @@
+package dialog
+
+import (
+	"context"
+	"encoding/json/v2"
+	"errors"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/orpheus-agents/orpheus-telegram/internal/conversation"
+	"github.com/orpheus-agents/orpheus-telegram/internal/delivery"
+	"github.com/orpheus-agents/orpheus-telegram/internal/localize"
+	"github.com/orpheus-agents/orpheus-telegram/internal/store"
+	"github.com/orpheus-agents/orpheus-telegram/internal/store/db"
+	api "github.com/orpheus-agents/orpheus/client"
+)
+
+type followUp struct {
+	conversation.Clarification
+	From  int64
+	Batch conversation.Batch
+}
+
+func (s State) notice(ctx context.Context, q *db.Queries, c *localize.Catalog, key localize.Key, kind string, id uuid.UUID) error {
+	if key == "" {
+		return nil
+	}
+	text, err := c.Text(key, localize.Data{})
+	if err != nil {
+		return err
+	}
+	return delivery.Stage(ctx, q, s.Dialog, kind, id, text, false)
+}
+
+// Reject releases a definitive refusal without exposing it in future history.
+// Access revocations use an empty key to suppress Telegram notifications.
+func (s *State) Reject(ctx context.Context, q *db.Queries, c *localize.Catalog, b conversation.Batch, key localize.Key) error {
+	id := uuid.New()
+	if s.Submit != nil {
+		id = s.Submit.Operation.Key
+	}
+	if err := q.ExcludeRequests(ctx, db.ExcludeRequestsParams{DialogID: s.ID, FirstSeq: b.First, LastSeq: b.Through}); err != nil {
+		return err
+	}
+	if err := s.notice(ctx, q, c, key, "rejection", id); err != nil {
+		return err
+	}
+	s.ProcessedThrough = max(s.ProcessedThrough, b.Through)
+	s.Submit = nil
+	store.Wake(&s.Dialog, time.Now())
+	return nil
+}
+
+// Accepted binds the acknowledgment to its exact operation. It never
+// resurrects a submission cleared by a control command.
+func (s *State) Accepted(ctx context.Context, q *db.Queries, key uuid.UUID, a api.Accepted, p Policy) error {
+	sub := s.Submit
+	if sub == nil || sub.Operation.Key != key {
+		return nil
+	}
+	switch {
+	case sub.Operation.RunID != uuid.Nil:
+		f := followUp{MessageID: a.MessageID.String(), RunID: a.RunID.String(), From: sub.From, Batch: sub.Batch}
+		if err := s.track(ctx, q, sub.From, &f); err != nil {
+			return err
+		}
+	default:
+		if sub.Operation.SessionID == uuid.Nil {
+			s.Session = Snapshot{ID: a.SessionID.String(), Revision: sub.Revision, AllowMultipleRuns: true, MaxTokens: p.Workflow.MaxSessionTokens, Target: sub.Target}
+			s.EventCursor = nil
+		}
+		s.Session.Latest = conversation.Run{ID: a.RunID.String(), Status: "accepted"}
+		s.Session.Answered = false
+		s.Session.RunTokens = 0
+	}
+	s.ProcessedThrough = max(s.ProcessedThrough, sub.Batch.Through)
+	s.Submit = nil
+	store.Wake(&s.Dialog, time.Now())
+	return nil
+}
+
+func (s State) track(ctx context.Context, q *db.Queries, seq int64, f *followUp) error {
+	var body []byte
+	if f != nil {
+		data, err := json.Marshal(f)
+		if err != nil {
+			return err
+		}
+		body = data
+	}
+	return q.SetClarification(ctx, db.SetClarificationParams{DialogID: s.ID, Seq: seq, Clarification: body})
+}
+
+func (s State) pending(ctx context.Context, q *db.Queries) ([]followUp, error) {
+	rows, err := q.PendingClarifications(ctx, s.ID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]followUp, len(rows))
+	for i, r := range rows {
+		if err := json.Unmarshal(r.Clarification, &out[i]); err != nil || out[i].From != r.Seq {
+			return nil, errors.New("invalid clarification binding")
+		}
+	}
+	return out, nil
+}
