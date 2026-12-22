@@ -92,7 +92,9 @@ database and Orpheus hosts that the container can reach.
 
 ```sh
 image=retailcrm/orpheus-telegram:0.2.0
+# After make image, use the local build instead
+# image=orpheus-telegram:local
 docker run --rm --env-file .env "$image" migrate up
 docker run --rm --env-file .env -v "$PWD/workflows.local:/app/workflows:ro" "$image" validate
-docker run --rm --env-file .env -v "$PWD/workflows.local:/app/workflows:ro" "$image" serve
+docker run --rm --stop-timeout 10 --env-file .env -v "$PWD/workflows.local:/app/workflows:ro" "$image" serve
 ```

@@ -76,24 +76,53 @@ func healthcheck(ctx context.Context) error {
 		return err
 	}
 	host, port, _ := net.SplitHostPort(addr)
-	switch host {
-	case "", "0.0.0.0":
-		host = "127.0.0.1"
-	case "::":
-		host = "::1"
-	}
-	client := http.Client{Timeout: 3 * time.Second, Transport: &http.Transport{}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+net.JoinHostPort(host, port)+"/readyz", nil)
+	hosts, err := probeHosts(host)
 	if err != nil {
-		return errors.New("invalid healthcheck address")
+		return err
 	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return errors.New("cannot reach connector")
-	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusOK {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	client := http.Client{Transport: &http.Transport{DisableKeepAlives: true}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	for _, h := range hosts {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+net.JoinHostPort(h, port)+"/readyz", nil)
+		if err != nil {
+			return errors.New("invalid healthcheck address")
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			continue
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode == http.StatusOK {
+			return nil
+		}
 		return errors.New("connector is not ready")
 	}
-	return nil
+	return errors.New("cannot reach connector")
+}
+
+func probeHosts(host string) ([]string, error) {
+	if host == "" || host == "localhost" {
+		return []string{"127.0.0.1", "::1"}, nil
+	}
+	ip := net.ParseIP(host)
+	if ip.IsUnspecified() {
+		if ip.To4() != nil {
+			return []string{"127.0.0.1"}, nil
+		}
+		return []string{"::1"}, nil
+	}
+	if ip.IsLoopback() {
+		return []string{ip.String()}, nil
+	}
+	addrs, err := net.InterfaceAddrs()
+	if err != nil {
+		return nil, errors.New("cannot list local addresses")
+	}
+	for _, addr := range addrs {
+		if local, ok := addr.(*net.IPNet); ok && local.IP.Equal(ip) {
+			return []string{ip.String()}, nil
+		}
+	}
+	return nil, errors.New("healthcheck requires a local address")
 }

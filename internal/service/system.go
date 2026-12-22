@@ -17,9 +17,17 @@ import (
 )
 
 type system struct {
-	ready   atomic.Bool
+	running atomic.Pointer[workerState]
+	stop    context.CancelCauseFunc
 	metrics *telemetry.Metrics
 	slots   map[int64]string
+}
+
+type workerState struct{ ctx context.Context }
+
+func (s *system) ready() bool {
+	state := s.running.Load()
+	return state != nil && state.ctx.Err() == nil
 }
 
 func (s *system) handler() http.Handler {
@@ -29,7 +37,7 @@ func (s *system) handler() http.Handler {
 	}
 	for _, path := range []string{"GET /ready", "GET /readyz"} {
 		mux.HandleFunc(path, func(w http.ResponseWriter, _ *http.Request) {
-			if !s.ready.Load() {
+			if !s.ready() {
 				w.WriteHeader(http.StatusServiceUnavailable)
 				return
 			}
@@ -46,9 +54,14 @@ func (s *system) serve(ctx context.Context, addr string, run func(context.Contex
 		slog.ErrorContext(ctx, "Cannot bind system HTTP listener", "address", addr)
 		return errors.New("cannot bind LISTEN_ADDR")
 	}
+	return s.listen(ctx, l, run)
+}
+
+func (s *system) listen(ctx context.Context, l net.Listener, run func(context.Context) error) error {
 	srv := &http.Server{Handler: s.handler(), ReadHeaderTimeout: 5 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 90 * time.Second}
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
+	s.stop = cancel
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -56,18 +69,22 @@ func (s *system) serve(ctx context.Context, addr string, run func(context.Contex
 			cancel(errors.New("system HTTP server failed"))
 		}
 	}()
-	err = run(ctx)
-	s.ready.Store(false)
-	shutdown, stop := context.WithTimeout(context.Background(), 10*time.Second)
-	defer stop()
-	if e := srv.Shutdown(shutdown); e != nil {
-		_ = srv.Close()
-		if err == nil {
-			err = e
+	// Drain concurrently with workers recording in-flight send receipts.
+	drained := make(chan struct{})
+	context.AfterFunc(ctx, func() {
+		defer close(drained)
+		shutdown, stop := context.WithTimeout(context.Background(), 5*time.Second)
+		defer stop()
+		if err := srv.Shutdown(shutdown); err != nil {
+			_ = srv.Close()
 		}
-	}
+	})
+	err := run(ctx)
+	cause := context.Cause(ctx)
+	cancel(nil)
+	<-drained
 	<-done
-	if cause := context.Cause(ctx); cause != nil {
+	if cause != nil {
 		return cause
 	}
 	return err
@@ -94,7 +111,7 @@ func (w *workers) observe(ctx context.Context) {
 			}
 		}
 	})
-	w.system.ready.Store(true)
+	w.system.running.Store(&workerState{ctx: ctx})
 }
 
 func (w *workers) sample(ctx context.Context) {

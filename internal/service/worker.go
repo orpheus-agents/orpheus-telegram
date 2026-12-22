@@ -74,6 +74,9 @@ func (w *workers) run(ctx context.Context) error {
 		w.group.Go(func() {
 			if err := w.poll(ctx, id, b); err != nil {
 				cancel(err)
+				if w.system != nil && w.system.stop != nil {
+					w.system.stop(err)
+				}
 			}
 		})
 	}
@@ -81,7 +84,7 @@ func (w *workers) run(ctx context.Context) error {
 	defer ticker.Stop()
 	defer w.group.Wait()
 	if w.system != nil {
-		defer w.system.ready.Store(false)
+		defer w.system.running.Store(nil)
 	}
 	for ctx.Err() == nil {
 		if err := w.schedule(ctx); err != nil && ctx.Err() == nil {

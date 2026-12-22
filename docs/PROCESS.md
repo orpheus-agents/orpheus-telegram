@@ -55,7 +55,12 @@ and metrics. Bind to a local IP and TCP port, or use `:port` for all interfaces.
 
 The image runs `orpheus-telegram healthcheck` against local readiness.
 Probes make no dependency calls. Use a single replica with no overlap
-between deployments. Send SIGTERM and allow time for workers to stop.
+between deployments. On SIGTERM, readiness fails immediately. HTTP
+draining and delivery receipt commits run concurrently with five-second
+limits. Allow at least 10 seconds for both and process exit. Use
+`docker run --stop-timeout 10` or `docker stop -t 10`. The smoke test
+uses the same grace period. The CLI probes local addresses only and
+tries both IPv4 and IPv6 loopback for the default wildcard listener.
 
 Connector metrics use the prefix `orpheus_telegram_`.
 
