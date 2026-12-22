@@ -208,6 +208,11 @@ func parseContent(text string, entities []telego.MessageEntity, bot telego.User,
 				c.mention = true
 			} else if strings.TrimSpace(string(utf16.Decode(units[:e.Offset]))) == "" {
 				c.other = true
+				// A display name may match a configured alias but the entity
+				// unambiguously addresses another Telegram account.
+				for i := e.Offset; i < end; i++ {
+					blocked[i] = true
+				}
 			}
 		case telego.EntityTypeBotCommand:
 			if e.Offset == 0 {

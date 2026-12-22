@@ -227,6 +227,8 @@ func TestReplyAddressee(t *testing.T) {
 		{" @ivan hi", []telego.MessageEntity{entity("mention", 1, 5)}, Collect},
 		{"@ivan @OpsBot", []telego.MessageEntity{entity("mention", 0, 5), entity("mention", 6, 7)}, Invoke},
 		{"thanks @ivan", []telego.MessageEntity{entity("mention", 7, 5)}, Invoke},
+		{"Орфей", []telego.MessageEntity{{Type: "text_mention", Length: 5, User: &telego.User{ID: 5}}}, Collect},
+		{"Орфей @OpsBot", []telego.MessageEntity{{Type: "text_mention", Length: 5, User: &telego.User{ID: 5}}, entity("mention", 6, 7)}, Invoke},
 		{"Ivan", []telego.MessageEntity{{Type: "text_mention", Length: 4, User: &telego.User{ID: 5}}}, Collect},
 		{"@ivan", []telego.MessageEntity{entity("mention", 0, 5), entity("code", 0, 5)}, Invoke},
 	} {

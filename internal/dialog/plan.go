@@ -70,6 +70,9 @@ func (s *State) Plan(ctx context.Context, q *db.Queries, p Policy, now time.Time
 			}
 			if !p.allowed(m) {
 				store.Wake(&s.Dialog, now)
+				if m.IsBot && m.AuthorID != nil && slices.Contains(p.Workflow.ContextBotIDs, *m.AuthorID) {
+					return conversation.Batch{}, q.DemoteBotTrigger(ctx, db.DemoteBotTriggerParams{DialogID: s.ID, Seq: m.Seq, AuthorID: m.AuthorID})
+				}
 				return conversation.Batch{}, q.ExcludeRequests(ctx, db.ExcludeRequestsParams{DialogID: s.ID, FirstSeq: m.Seq, LastSeq: m.Seq})
 			}
 		}
@@ -134,8 +137,30 @@ func (s State) prepare(p Policy, action conversation.Operation, rows []db.Messag
 			}
 		}
 	}
-	rows, err = conversation.Window(rows, b, p.Workflow.InitialContextTokens)
-	rows = slices.DeleteFunc(rows, func(m db.Message) bool { return m.Excluded })
+	// Both the token estimate and the serialized request can reject a
+	// batch. Retry once without optional quotes before rejecting the trigger.
+	sub, err := s.fit(p, action, rows, b, target)
+	if !errors.Is(err, conversation.ErrOversize) {
+		return sub, err
+	}
+	removed := false
+	for i := range rows {
+		if len(rows[i].ReplyContext) > 0 {
+			rows[i].ReplyContext = nil
+			removed = true
+		}
+	}
+	if !removed {
+		return nil, err
+	}
+	return s.fit(p, action, rows, b, target)
+}
+
+func (s State) fit(p Policy, action conversation.Operation, rows []db.Message, b conversation.Batch, target config.TagTarget) (*Submission, error) {
+	rows, err := conversation.Window(rows, b, p.Workflow.InitialContextTokens)
+	if slices.ContainsFunc(rows, func(m db.Message) bool { return m.Excluded }) {
+		rows = slices.DeleteFunc(slices.Clone(rows), func(m db.Message) bool { return m.Excluded })
+	}
 	if err != nil {
 		return nil, err
 	}

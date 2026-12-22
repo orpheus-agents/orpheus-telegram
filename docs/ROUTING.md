@@ -41,6 +41,7 @@ Some [Telegram discussion groups](https://core.telegram.org/api/discussion#requi
 allow comments from people who have not joined. Set a nonempty list to
 restrict access to specific users.
 
+Check [BotFather settings](RUN.md#run-the-telegram-connector) first.
 Only bots listed in `trigger_bot_ids` can invoke the agent in groups.
 Use `context_bot_ids` for bots whose messages should only supply context.
 Keep the lists disjoint. Other bots are ignored. Neither list allows
@@ -89,7 +90,8 @@ creation event alone does not count as a reply to the bot.
 
 A same-topic reply can include the original author, up to 1,024 characters
 of text or caption, and a media description in `reply_context`. The quote
-counts toward the context budget. It never triggers commands, chooses a
+counts toward the context budget. If the request would exceed the token
+or byte limit, the connector tries again without quotes. It never triggers commands, chooses a
 profile, downloads a file or reopens a previous session. External replies
 and nested quotes supply no quoted text.
 

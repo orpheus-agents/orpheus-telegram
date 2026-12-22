@@ -13,6 +13,11 @@ Disable any webhook on the same bot before starting.
    and re-add the bot to the group. With privacy enabled the bot may see
    only part of the conversation, including addressed commands and replies
    to its messages.
+   To receive ordinary group messages from other bots, enable
+   [Bot-to-Bot Communication Mode](https://core.telegram.org/bots/features#bot-to-bot-communication)
+   for the connector in BotFather. Disable Group Privacy Mode or make
+   the bot a group administrator. Local role lists only filter messages
+   Telegram delivers.
 2. Create a dedicated PostgreSQL login and make it the owner of the
    connector database. Migrations need `USAGE` and `CREATE` on the schema
    selected by the search path. The database holds private messages,

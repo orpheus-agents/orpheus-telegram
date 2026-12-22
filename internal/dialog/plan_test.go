@@ -194,3 +194,56 @@ func TestRecheckStoredBotContext(t *testing.T) {
 		t.Fatal(body)
 	}
 }
+
+func TestQuoteCannotRejectRequest(t *testing.T) {
+	s := State{BotID: 9}
+	b := conversation.Batch{First: 1, Through: 1}
+	rows := []db.Message{{Seq: 1, Part: 1, TelegramMessageID: 3, IsTrigger: true, Body: "question"}}
+	p := testPolicy(t)
+	plain, err := s.prepare(p, conversation.CreateSession, rows, b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tokens := range []bool{true, false} {
+		p = testPolicy(t)
+		if tokens {
+			p.Workflow.InitialContextTokens = 128
+		} else {
+			p.MaxBytes = len(plain.Operation.Body) + 16
+		}
+		rows[0].ReplyContext = []byte(`{"text":"` + strings.Repeat("x", 500) + `"}`)
+		sub, err := s.prepare(p, conversation.CreateSession, rows, b)
+		if err != nil || !strings.Contains(string(sub.Operation.Body), "question") || strings.Contains(string(sub.Operation.Body), "reply_context") {
+			t.Fatal(tokens, err)
+		}
+	}
+}
+
+func TestBotDowngradeKeepsAlbum(t *testing.T) {
+	ctx := t.Context()
+	pool := database(t)
+	q, s, _ := queuedPool(t, pool)
+	p := testPolicy(t)
+	p.Workflow.ContextBotIDs = []int64{6}
+	p.allowed = func(m db.Message) bool { return !m.IsBot }
+	_, err := pool.Exec(ctx, `UPDATE messages SET body='bot part',author_id=6,is_bot=true,tags='{fast}',media_group_id='A' WHERE seq=1;
+ INSERT INTO messages(dialog_id,seq,part,telegram_message_id,sent_at,author_id,is_bot,body,media_group_id,is_trigger,tags)
+ SELECT dialog_id,1,2,17,now(),6,true,'second part','A',true,'{fast}' FROM messages WHERE seq=1`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Plan(ctx, q, p, time.Now()); err != nil || s.Submit != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Plan(ctx, q, p, time.Now()); err != nil || s.Submit == nil || s.Submit.Batch.First != 3 {
+		t.Fatal(err)
+	}
+	body := string(s.Submit.Operation.Body)
+	if !strings.Contains(body, "bot part") || !strings.Contains(body, "second part") {
+		t.Fatal("lost context")
+	}
+	var count int
+	if err := pool.QueryRow(ctx, "SELECT count(*) FROM messages WHERE seq=1 AND NOT is_trigger AND NOT excluded AND cardinality(tags)=0").Scan(&count); err != nil || count != 2 {
+		t.Fatal(count, err)
+	}
+}

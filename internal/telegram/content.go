@@ -104,7 +104,7 @@ func (f File) Limit(limits config.Files) int64 {
 
 // Quote contains data from one visible reply, never a second request or a download.
 type Quote struct {
-	BotID  int64  `json:"bot_id,omitempty"`
+	BotID  int64  `json:"bot_id,omitzero"`
 	Author string `json:"author"`
 	Text   string `json:"text,omitempty"`
 	Media  string `json:"media,omitempty"`
