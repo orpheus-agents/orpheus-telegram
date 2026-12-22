@@ -1,0 +1,21 @@
+# Process settings
+
+Export variables before starting the process. Keep secrets outside workflow
+files. The connector needs these settings for every deployment.
+
+| Required variable | Value |
+| --- | --- |
+| `DATABASE_URL` | PostgreSQL connection string for the connector's dedicated database |
+| `ORPHEUS_BASE_URL` | Orpheus endpoint. Use HTTPS outside trusted networks |
+| `ORPHEUS_API_KEY` | Bearer token for the Orpheus API |
+
+Set each bot token in the variable named by its workflow's
+`telegram.token_env`. The connector calls `getMe` once per distinct token,
+then checks for [routing conflicts](ROUTING.md) across each bot's workflows.
+
+| Optional variable | Default and behavior |
+| --- | --- |
+| `WORKFLOWS_DIR` | `workflows`. Directory containing [Markdown workflows](WORKFLOWS.md) |
+| `MAX_REQUEST_BYTES` | 1,048,576 bytes per Orpheus request. Accepts 4,096 through 1,048,576 inclusive |
+| `TELEGRAM_PROXY_URL` | No explicit proxy. Set an HTTP, HTTPS or SOCKS5 proxy for all bots |
+| `TELEGRAM_LANGUAGE` | [Connector messages](LANGUAGE.md) in English (`en`) or Russian (`ru`). Defaults to `en` |
