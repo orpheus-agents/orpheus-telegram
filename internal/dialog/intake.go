@@ -78,10 +78,20 @@ func (in *Inbox) Accept(ctx context.Context, page []telego.Update, next telegram
 		// Only deduplicate within a live sequence. Telegram may restart
 		// numbering after a quiet week, including with a smaller first ID.
 		var floor int64
-		if cursor.LastUpdateAt != nil && now.Sub(*cursor.LastUpdateAt) < 6*24*time.Hour-time.Minute {
-			floor = *cursor.NextOffset
+		if cursor.LastUpdateAt != nil {
+			at := next.PollAt
+			if at.IsZero() {
+				at = now
+			}
+			previous := telegram.Cursor{Offset: *cursor.NextOffset, LastUpdate: *cursor.LastUpdateAt}
+			floor = previous.OffsetAt(at)
 			if floor >= next.Offset {
 				return nil
+			}
+			if floor == 0 && previous.Offset == next.Offset {
+				// A replay of the last unacknowledged page needs a fresh
+				// timestamp so the next poll can acknowledge it.
+				return q.SaveCursor(ctx, db.SaveCursorParams{BotID: in.botID, NextOffset: &next.Offset, LastUpdateAt: &next.LastUpdate})
 			}
 		}
 		for i := range page {
@@ -178,6 +188,9 @@ func (in *Inbox) apply(ctx context.Context, q *db.Queries, d telegram.Decision, 
 	}
 	if err != nil {
 		return "", data, err
+	}
+	if s.Submit == nil {
+		s.PendingOperation = nil
 	}
 	if err := store.Prune(ctx, q, s.Dialog, w.InitialContextTokens, now); err != nil {
 		return "", data, err

@@ -93,12 +93,56 @@ func TestPageTransaction(t *testing.T) {
 	}
 	next(telego.Update{Message: msg(5, 8, 2, "/new")})
 	check(2, 3, 2)
-	next(telego.Update{Message: msg(6, 7, 2, "/new")})
+	var calls int
+	inbox.OnStop = func(dialog int64, reset bool) {
+		calls++
+		var offset, generation int64
+		if err := pool.QueryRow(ctx, "SELECT b.next_offset,d.generation FROM bots b JOIN dialogs d ON d.bot_id=b.bot_id WHERE d.id=$1", dialog).Scan(&offset, &generation); err != nil || offset != cursor.Offset || generation != 2 || !reset {
+			t.Error(offset, generation, reset, err)
+		}
+		check(2, 1, 1)
+	}
+	reset := telego.Update{Message: msg(6, 7, 2, "/new"), UpdateID: int(cursor.Offset)}
+	if _, err := pool.Exec(ctx, "ALTER TABLE bots ADD CONSTRAINT reset_rollback CHECK (next_offset < 8)"); err != nil {
+		t.Fatal(err)
+	}
+	failed := cursor
+	failed.Offset++
+	if _, err := inbox.Accept(ctx, []telego.Update{reset}, failed); err == nil || calls != 0 {
+		t.Fatal(calls, err)
+	}
+	check(2, 3, 2)
+	before, err := q.LockDialogByID(ctx, row.ID)
+	if err != nil || before.Generation != 1 {
+		t.Fatal(before.Generation, err)
+	}
+	if _, err := pool.Exec(ctx, "ALTER TABLE bots DROP CONSTRAINT reset_rollback"); err != nil {
+		t.Fatal(err)
+	}
+	next(reset)
+	if calls != 1 {
+		t.Fatal(calls)
+	}
+	inbox.OnStop = nil
 	check(2, 1, 1)
 	next(telego.Update{MyChatMember: &telego.ChatMemberUpdated{Chat: chat, NewChatMember: &telego.ChatMemberRestricted{IsMember: true}}})
 	check(2, 1, 1)
 	next(telego.Update{MyChatMember: &telego.ChatMemberUpdated{Chat: chat, NewChatMember: &telego.ChatMemberBanned{}}})
 	check(2, 0, 0)
+	for _, offset := range []int64{401, 3} {
+		if _, err := pool.Exec(ctx, "UPDATE bots SET next_offset=$1,last_update_at=now()+interval '1 hour'", offset); err != nil {
+			t.Fatal(err)
+		}
+		now := time.Now()
+		r, err := inbox.Accept(ctx, []telego.Update{{UpdateID: 2, Message: id}}, telegram.Cursor{Offset: 3, PollAt: now, LastUpdate: now})
+		if err != nil || (len(r) == 1) != (offset == 401) {
+			t.Fatal(offset, err, r)
+		}
+		saved, err := inbox.Cursor(ctx)
+		if err != nil || saved.OffsetAt(time.Now()) != 3 {
+			t.Fatal(saved, err)
+		}
+	}
 }
 
 func TestWorkflowHistoryBudget(t *testing.T) {
@@ -127,4 +171,28 @@ func TestWorkflowHistoryBudget(t *testing.T) {
 	if err := pool.QueryRow(ctx, "SELECT min(seq),count(*) FROM messages").Scan(&first, &count); err != nil || count != 2 || first != 4 {
 		t.Fatal(first, count, err)
 	}
+	// An unsent operation protected history when the messages arrived.
+	// Stopping it releases that protection in this same transaction.
+	if _, err := pool.Exec(ctx, `UPDATE dialogs SET pending_operation='{}'`); err != nil {
+		t.Fatal(err)
+	}
+	incoming := page[0].Message
+	incoming.MessageID = 6
+	incoming.Text = strings.Repeat("x", 1000)
+	next := telegram.Cursor{Offset: 7, LastUpdate: time.Now()}
+	if _, err := in.Accept(ctx, []telego.Update{{UpdateID: 6, Message: incoming}}, next); err != nil {
+		t.Fatal(err)
+	}
+	incoming.MessageID = 7
+	incoming.Text = "/stop"
+	incoming.From = &telego.User{ID: 7}
+	incoming.Entities = []telego.MessageEntity{{Type: telego.EntityTypeBotCommand, Length: 5}}
+	next.Offset++
+	if _, err := in.Accept(ctx, []telego.Update{{UpdateID: 7, Message: incoming}}, next); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow(ctx, "SELECT count(*) FROM messages").Scan(&count); err != nil || count != 0 {
+		t.Fatal(count, err)
+	}
+
 }
