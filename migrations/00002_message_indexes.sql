@@ -6,7 +6,7 @@ CREATE INDEX messages_pending ON messages (dialog_id, seq)
 CREATE INDEX messages_albums ON messages (dialog_id, media_group_id, seq, part)
     WHERE media_group_id IS NOT NULL;
 CREATE INDEX messages_ready ON messages (dialog_id, ready_at, seq)
-    WHERE ready_at IS NOT NULL AND NOT excluded;
+    WHERE ready_at IS NOT NULL;
 
 -- +goose Down
 DROP INDEX messages_ready;
