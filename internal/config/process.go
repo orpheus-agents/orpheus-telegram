@@ -1,0 +1,46 @@
+package config
+
+import (
+	"cmp"
+	"errors"
+	"os"
+	"strconv"
+	"strings"
+)
+
+type Process struct {
+	DatabaseURL     string
+	OrpheusURL      string
+	OrpheusKey      string
+	ProxyURL        string
+	Workflows       []Workflow
+	MaxRequestBytes int
+}
+
+func LoadProcess() (Process, error) {
+	p := Process{
+		DatabaseURL: os.Getenv("DATABASE_URL"),
+		OrpheusURL:  os.Getenv("ORPHEUS_BASE_URL"),
+		OrpheusKey:  os.Getenv("ORPHEUS_API_KEY"),
+		ProxyURL:    os.Getenv("TELEGRAM_PROXY_URL"),
+	}
+	if strings.TrimSpace(p.DatabaseURL) == "" || strings.TrimSpace(p.OrpheusURL) == "" || strings.TrimSpace(p.OrpheusKey) == "" {
+		return Process{}, errors.New("DATABASE_URL, ORPHEUS_BASE_URL and ORPHEUS_API_KEY are required")
+	}
+	n, err := strconv.Atoi(cmp.Or(os.Getenv("MAX_REQUEST_BYTES"), "1048576"))
+	if err != nil || n < 4096 || n > 1<<20 {
+		return Process{}, errors.New("MAX_REQUEST_BYTES must be between 4096 and 1048576")
+	}
+	p.MaxRequestBytes = n
+	dir := cmp.Or(os.Getenv("WORKFLOWS_DIR"), "workflows")
+	p.Workflows, err = LoadWorkflows(dir)
+	if err != nil {
+		return Process{}, err
+	}
+	for _, w := range p.Workflows {
+		if strings.TrimSpace(os.Getenv(w.Telegram.TokenEnv)) == "" {
+			return Process{}, errors.New("missing token in " + w.Telegram.TokenEnv)
+		}
+	}
+	return p, nil
+}

@@ -1,0 +1,36 @@
+package config
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestLoadProcess(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "ops.md"), []byte(base+"---\n\nCheck incidents.\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for name, value := range map[string]string{
+		"DATABASE_URL": "postgres://db/telegram", "ORPHEUS_BASE_URL": "http://orpheus:8000", "ORPHEUS_API_KEY": "private", "TELEGRAM_PROXY_URL": "http://proxy", "MAX_REQUEST_BYTES": "", "WORKFLOWS_DIR": dir, "OPS_TOKEN": "token",
+	} {
+		t.Setenv(name, value)
+	}
+	p, err := LoadProcess()
+	if err != nil || p.OrpheusURL != "http://orpheus:8000" || p.ProxyURL != "http://proxy" || p.MaxRequestBytes != 1<<20 || len(p.Workflows) != 1 {
+		t.Fatal("unexpected configuration", err)
+	}
+	for _, name := range []string{"DATABASE_URL", "ORPHEUS_BASE_URL", "ORPHEUS_API_KEY", "OPS_TOKEN", "MAX_REQUEST_BYTES"} {
+		t.Run(name, func(t *testing.T) {
+			value := ""
+			if name == "MAX_REQUEST_BYTES" {
+				value = "1048577"
+			}
+			t.Setenv(name, value)
+			if _, err := LoadProcess(); err == nil || strings.Contains(err.Error(), "private") {
+				t.Fatal("missing or unsafe configuration error")
+			}
+		})
+	}
+}
