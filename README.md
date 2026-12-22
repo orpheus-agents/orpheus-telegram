@@ -12,6 +12,8 @@
 A Go connector for [Orpheus](https://orpheus-agents.github.io/) that lets you
 talk to agents in Telegram.
 
+[Setup and commands](docs/RUN.md) · [Workflows](docs/WORKFLOWS.md) · [Routing](docs/ROUTING.md)
+
 ## License
 
 Licensed under the GNU Affero General Public License, version 3 only

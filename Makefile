@@ -20,7 +20,7 @@ tidy-check: tools
 
 config-check: tools
 	$(RUN) golangci-lint config verify
-	$(RUN) hadolint .docker/tools/Dockerfile
+	$(RUN) hadolint .docker/tools/Dockerfile .docker/app/prod/Dockerfile
 
 vuln: tools
 	$(RUN) trivy fs --no-progress --db-repository ghcr.io/aquasecurity/trivy-db:2 --db-repository mirror.gcr.io/aquasec/trivy-db:2 --scanners vuln,misconfig --exit-code 1 --severity HIGH,CRITICAL --skip-dirs .git --skip-dirs .live .
@@ -45,3 +45,12 @@ generate: tools
 	$(RUN) sqlc generate
 generate-check: tools
 	$(RUN) sh -ec 'dir=$$(mktemp -d); cp -R migrations internal sqlc.yaml "$$dir"; cd "$$dir"; rm -rf internal/store/db; sqlc generate; diff -ru -x "*_test.go" /app/internal/store/db internal/store/db'
+
+.PHONY: image smoke
+IMAGE ?= orpheus-telegram:local
+image:
+	docker build -f .docker/app/prod/Dockerfile -t $(IMAGE) .
+smoke: image
+	$(COMPOSE) --profile test up -d --wait test-db
+	docker run --rm --network "container:$$($(COMPOSE) --profile test ps -q test-db)" \
+		-e "DATABASE_URL=postgres://tester:localtest@127.0.0.1/telegram_test?sslmode=disable" $(IMAGE) migrate up
