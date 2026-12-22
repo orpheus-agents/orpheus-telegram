@@ -21,6 +21,17 @@ func TestLoadProcess(t *testing.T) {
 	if err != nil || p.OrpheusURL != "http://orpheus:8000" || p.ProxyURL != "http://proxy" || p.MaxRequestBytes != 1<<20 || len(p.Workflows) != 1 {
 		t.Fatal("unexpected configuration", err)
 	}
+	t.Run("explicit limit", func(t *testing.T) {
+		t.Setenv("MAX_REQUEST_BYTES", "4096")
+		p, err := LoadProcess()
+		if err != nil || p.MaxRequestBytes != 4096 {
+			t.Fatal(p.MaxRequestBytes, err)
+		}
+		t.Setenv("MAX_REQUEST_BYTES", "4095")
+		if _, err := LoadProcess(); err == nil {
+			t.Fatal("accepted limit below minimum")
+		}
+	})
 	for _, name := range []string{"DATABASE_URL", "ORPHEUS_BASE_URL", "ORPHEUS_API_KEY", "OPS_TOKEN", "MAX_REQUEST_BYTES"} {
 		t.Run(name, func(t *testing.T) {
 			value := ""
