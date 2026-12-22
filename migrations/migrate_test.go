@@ -80,12 +80,13 @@ func TestSchema(t *testing.T) {
 	exec(delivery+"9)", true)
 	exec(delivery+"10)", false)
 	exec("UPDATE deliveries SET failed=true,retry_at=now()", false)
-	migrate("down")
-	for _, table := range []string{"bots", "dialogs", "messages", "deliveries"} {
-		var gone bool
-		if err := local.QueryRowContext(ctx, "SELECT to_regclass($1) IS NULL", table).Scan(&gone); err != nil || !gone {
-			t.Fatal(table, err)
+	for _, command := range []string{"down", "up"} {
+		migrate(command)
+		for _, table := range []string{"bots", "dialogs", "messages", "deliveries"} {
+			var exists bool
+			if err := local.QueryRowContext(ctx, "SELECT to_regclass($1) IS NOT NULL", table).Scan(&exists); err != nil || exists != (command == "up") {
+				t.Fatal(command, table, exists, err)
+			}
 		}
 	}
-	migrate("up")
 }
