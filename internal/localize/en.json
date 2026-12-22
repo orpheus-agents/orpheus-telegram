@@ -1,0 +1,18 @@
+{
+  "show_ids": "{{if .UserID}}User ID: {{.UserID}}\n{{end}}Chat ID: {{.ChatID}}{{if .TopicID}}\nTopic ID: {{.TopicID}}{{end}}",
+  "help": "/id — Show user, chat and topic IDs\n/help — List commands\n/status — Show the profile, run status and token usage\n/stop — Stop the current run and keep the conversation\n/new — Stop the current run and start a fresh conversation",
+  "voice": "I can’t process voice messages yet. Please send your request as text.",
+  "new_dialog": "The conversation has been reset. Send your next request to start a new session.",
+  "stopping": "I’ve requested a stop. The conversation will be kept.",
+  "no_run": "There’s no active run to stop.",
+  "no_session": "There’s no session yet.",
+  "status": "Profile: {{.Profile}}\nRun: {{if .Active}}active{{else}}idle{{end}}\nTokens: {{.Tokens}} / {{.Limit}}",
+  "conflict": "The tags select different profiles or templates. Send the request again with one tag.",
+  "profile_removed": "The selected profile or template is no longer available. Start a new conversation with /new.",
+  "request_rejected": "Orpheus rejected the request. Check the request or contact the connector administrator.",
+  "too_large": "The request is too large. Split it into smaller messages.",
+  "run_failed": "The agent couldn’t complete the request.",
+  "session_lost": "The session is unavailable. Your next request will start a new session with recent messages.",
+  "budget_exceeded": "The session reached its token limit. Your next request will start a new session.",
+  "undelivered": "I couldn’t confirm delivery of your follow-up to the agent."
+}
