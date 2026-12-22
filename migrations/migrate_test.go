@@ -44,23 +44,30 @@ func TestSchema(t *testing.T) {
 	const insert = "INSERT INTO messages (dialog_id,seq,part,telegram_message_id,sent_at,body,media_group_id) VALUES "
 	exec(insert+"(1,1,1,100,now(),'A1','album'),(1,2,1,101,now(),'B',null),(1,1,2,102,now(),'A2','album')", true)
 	exec(insert+"(1,3,1,102,now(),'duplicate',null)", false)
-	var order string
-	if err := local.QueryRowContext(ctx, "SELECT string_agg(body, ',' ORDER BY seq, part) FROM messages").Scan(&order); err != nil || order != "A1,A2,B" {
-		t.Fatal(order, err)
+	verifyMessages := func() {
+		t.Helper()
+		var order string
+		if err := local.QueryRowContext(ctx, "SELECT string_agg(body, ',' ORDER BY seq, part) FROM messages").Scan(&order); err != nil || order != "A1,A2,B" {
+			t.Fatal(order, err)
+		}
+
 	}
+	verifyMessages()
 	const delivery = "INSERT INTO deliveries (dialog_id,generation,kind,source_id,part,body,rich,is_final,bot_id) VALUES (1,1,'run_status',gen_random_uuid(),1,'error',false,false,"
 	exec(delivery+"9)", true)
 	exec(delivery+"10)", false)
 	exec("UPDATE deliveries SET failed=true,retry_at=now()", false)
-	indexes := []string{"messages_triggers", "messages_pending", "messages_albums"}
-	for _, idx := range indexes {
-		exec("SELECT '"+idx+"'::regclass", true)
+	indexes := []string{"messages_triggers", "messages_pending", "messages_albums", "messages_ready"}
+	for _, cmd := range []string{"down", "up", "down"} {
+		migrate(cmd)
+		verifyMessages()
+		for _, idx := range indexes {
+			var exists bool
+			if err := local.QueryRowContext(ctx, "SELECT to_regclass($1) IS NOT NULL", idx).Scan(&exists); err != nil || exists != (cmd == "up") {
+				t.Fatal(cmd, idx, exists, err)
+			}
+		}
 	}
-	migrate("down")
-	for _, idx := range indexes {
-		exec("SELECT '"+idx+"'::regclass", false)
-	}
-	exec("SELECT 1 FROM messages", true)
 	for _, command := range []string{"down", "up"} {
 		migrate(command)
 		for _, table := range []string{"bots", "dialogs", "messages", "deliveries"} {
