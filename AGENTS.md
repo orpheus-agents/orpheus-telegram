@@ -17,7 +17,6 @@ Read [README.md](README.md).
 ## Development workflow
 
 * Write comprehensive tests alongside each implementation.
-* Once the Makefile provides the targets, run `make fix gofix check` after implementing changes.
 
 ## Documentation
 
