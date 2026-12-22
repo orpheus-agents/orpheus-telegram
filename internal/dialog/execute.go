@@ -248,6 +248,9 @@ func (x *Executor) step(ctx context.Context, id int64) (State, error) {
 				current.Session.SandboxState = "unavailable"
 				if e.Code == "session_not_found" {
 					current.Session.Latest.Status = "failed"
+					if err := current.discardProgress(ctx, q); err != nil {
+						return err
+					}
 				}
 				current.Submit = nil
 				store.Wake(&current.Dialog, time.Now())

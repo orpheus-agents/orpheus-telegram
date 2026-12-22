@@ -32,7 +32,7 @@ type blockedBot struct {
 	attempts atomic.Int32
 }
 
-func (b *blockedBot) Send(ctx context.Context, topic config.Topic, text string, rich bool) (int64, error) {
+func (b *blockedBot) Send(ctx context.Context, topic config.Topic, text string, opts telegram.SendOptions) (int64, error) {
 	select {
 	case b.entered <- text:
 	case <-ctx.Done():

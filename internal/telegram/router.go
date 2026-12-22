@@ -109,16 +109,11 @@ func (r *Router) Decide(m *telego.Message, edited bool) Decision {
 	default:
 		return Decision{}
 	}
-	d := Decision{Topic: config.Topic{ChatID: m.Chat.ID}}
-	if m.IsTopicMessage {
-		if m.MessageThreadID <= 0 {
-			return Decision{}
-		}
-		d.Topic.TopicID = int64(m.MessageThreadID)
-	} else if m.Chat.Type == telego.ChatTypeSupergroup && m.Chat.IsForum {
-		// General has ID 1 even when the update omits is_topic_message.
-		d.Topic.TopicID = 1
+	topic, ok := messageTopic(m)
+	if !ok {
+		return Decision{}
 	}
+	d := Decision{Topic: topic}
 	if m.From != nil {
 		d.Sender = config.Sender{ID: m.From.ID, IsBot: m.From.IsBot}
 	}
@@ -236,4 +231,18 @@ func parseContent(text string, entities []telego.MessageEntity, username string,
 		}
 	}
 	return c
+}
+
+func messageTopic(m *telego.Message) (config.Topic, bool) {
+	topic := config.Topic{ChatID: m.Chat.ID}
+	if m.IsTopicMessage {
+		if m.MessageThreadID <= 0 {
+			return config.Topic{}, false
+		}
+		topic.TopicID = int64(m.MessageThreadID)
+	} else if m.Chat.Type == telego.ChatTypeSupergroup && m.Chat.IsForum {
+		// Telegram omits is_topic_message for General.
+		topic.TopicID = 1
+	}
+	return topic, true
 }

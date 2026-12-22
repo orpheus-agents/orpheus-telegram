@@ -68,6 +68,7 @@ func TestPlans(t *testing.T) {
 		}
 	}
 	explain(dueSends, []int64{100, 200})
+	explain(discardProgress, 100, 1)
 	now := time.Now()
 	for _, stage := range []string{"before", "after"} {
 		if stage == "after" {

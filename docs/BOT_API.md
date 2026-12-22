@@ -34,3 +34,13 @@ against `getMe` and call `getWebhookInfo` once per bot before recovery.
 Remove any active webhook before switching to polling. The connector
 never changes it. A 401, 403 or 409 during polling stops the process.
 Check the token, webhook and other pollers before restarting.
+
+## Receipts and commentary
+
+A successful send must return the intended chat and topic. A mismatch
+ends delivery immediately, even for Rich Markdown. Retrying could send
+another copy to the wrong destination.
+
+Progress messages are silent. A final answer, stop or terminal run event
+discards queued comments, including retries. Telegram can still complete
+a request that was already in flight. Published comments stay in the chat.
