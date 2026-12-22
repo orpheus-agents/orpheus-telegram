@@ -24,7 +24,7 @@ func Prune(ctx context.Context, q *db.Queries, d db.Dialog, tokens int, now time
 	} else if err != nil {
 		return err
 	}
-	rows, err := q.RecentMessages(ctx, db.RecentMessagesParams{DialogID: d.ID, Through: pos - 1})
+	rows, err := q.History(ctx, db.HistoryParams{DialogID: d.ID, Through: pos - 1})
 	if err != nil {
 		return err
 	}

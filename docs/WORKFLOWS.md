@@ -67,8 +67,7 @@ window combines requests up to the cutoff measured from the first request.
 Later requests wait for the next batch. Album parts share one position,
 even if the caption arrives later.
 
-The connector keeps recent messages in PostgreSQL for session recovery.
+The store keeps recent messages in PostgreSQL for session recovery.
 It retains up to 256 recent rows within `initial_context_token_budget`
 and preserves pending requests, unfinished albums and unresolved
 clarifications. Pending work can temporarily exceed the history limit.
-Use `/new` to clear the local history.
