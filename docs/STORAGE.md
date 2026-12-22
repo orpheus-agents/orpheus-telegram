@@ -32,3 +32,35 @@ Lock the dialog in the same transaction that changes its messages or
 cursor. The caller supplies the last frozen position for edits and a safe
 upper bound for trimming. Trim at most 256 rows at a time. Physical row
 addresses stay within a single SQL statement.
+
+## Query plans
+
+Use `EXPLAIN (ANALYZE, BUFFERS)` on a disposable database after `ANALYZE`.
+Check empty and busy queues, a long discussion with no requests, and an
+album lookup with no match. Run writes in a transaction and roll it back.
+
+The due queues use `dialogs_due` and `deliveries_due`. Recent history
+uses the message primary key in reverse order.
+
+Four partial indexes cover two sparse lookups.
+
+| Query | Plan after migration 2 |
+| --- | --- |
+| `AlbumTail` | Backward index-only scan on `messages_albums`, including excluded parts |
+| `ProtectedPosition` | BitmapOr of `messages_triggers`, `messages_ready` and `messages_pending` |
+
+Reproduce the comparison on PostgreSQL 16 with `make test-integration`,
+then run the following command while the disposable database is up.
+
+```sh
+docker compose run --rm --no-deps tools env \
+  TEST_DATABASE_URL='postgres://tester:localtest@test-db/telegram_test?sslmode=disable' \
+  TEST_QUERY_PLANS=1 go test -count=1 -v -run '^TestPlans$' ./internal/store/db
+```
+
+The test uses the generated SQL with 100,000 dialogs and 1,010,000
+messages. Dialog 42 has 10,010 ordinary messages. Both queries start
+at position zero and find no matching rows. Before migration 2 both
+primary key scans discarded 10,010 rows each. After migration neither
+plan discarded a row. Plans depend on table statistics and PostgreSQL
+version. Compare the actual plans when changing a query or index.

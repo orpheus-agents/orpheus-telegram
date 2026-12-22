@@ -44,4 +44,4 @@ check: tidy-check config-check generate-check vuln test-integration
 generate: tools
 	$(RUN) sqlc generate
 generate-check: tools
-	$(RUN) sh -ec 'dir=$$(mktemp -d); cp -R migrations internal sqlc.yaml "$$dir"; cd "$$dir"; rm -rf internal/store/db; sqlc generate; diff -ru /app/internal/store/db internal/store/db'
+	$(RUN) sh -ec 'dir=$$(mktemp -d); cp -R migrations internal sqlc.yaml "$$dir"; cd "$$dir"; rm -rf internal/store/db; sqlc generate; diff -ru -x "*_test.go" /app/internal/store/db internal/store/db'
