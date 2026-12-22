@@ -31,6 +31,11 @@ fix: tools
 gofix: tools
 	$(RUN) sh tools/with-packages.sh go fix ./...
 
-check: tidy-check config-check vuln
+.PHONY: test-integration
+test-integration: tools
+	$(COMPOSE) --profile test up -d --wait test-db
+	$(RUN) env TEST_DATABASE_URL=postgres://tester:localtest@test-db/telegram_test?sslmode=disable go test -count=1 -race ./...
+
+check: tidy-check config-check vuln test-integration
 	$(RUN) sh tools/test-with-packages.sh
 	$(RUN) sh tools/with-packages.sh make -f tools/go.mk check
