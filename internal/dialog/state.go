@@ -18,6 +18,7 @@ import (
 )
 
 type State struct {
+	verify *followUp // Derived from persisted clarification rows on each planning pass.
 	db.Dialog
 	Session Snapshot
 	Submit  *Submission
@@ -34,9 +35,10 @@ type Snapshot struct {
 
 type Submission struct {
 	MaxTokens int64
+	Transfer  bool
+	Started   bool
 	Import    *sandbox.Manifest
 	From      int64
-	Started   bool
 	Operation orpheus.Operation
 	Batch     conversation.Batch
 	Target    config.TagTarget
@@ -139,6 +141,15 @@ func (s *State) Stop(ctx context.Context, q *db.Queries, reset bool, now time.Ti
 		s.EventCursor = nil
 		key = localize.NewDialog
 	} else {
+		pending, err := s.pending(ctx, q)
+		if err != nil {
+			return "", err
+		}
+		for _, f := range pending {
+			if err := s.track(ctx, q, f.From, nil); err != nil {
+				return "", err
+			}
+		}
 		count, err := q.WithdrawQueued(ctx, db.WithdrawQueuedParams{DialogID: s.ID, ProcessedThrough: s.ProcessedThrough})
 		if err != nil {
 			return "", err
