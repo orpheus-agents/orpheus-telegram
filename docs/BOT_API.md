@@ -13,3 +13,16 @@ again. On rollback, reuse the previous cursor.
 owns scheduling, retries and fallback to plain text. Check the sanitized
 API error for a rate limit or a confirmed formatting problem. A network
 error leaves the delivery outcome unknown.
+
+## Outbound scheduling
+
+Commands and queued deliveries share a single send slot per bot, chat
+and topic. A blocked send leaves other dialogs and long polling free.
+The scheduler scans past busy dialogs when a page fills up.
+
+Command effects commit before replying. Replies are best effort and stay
+in memory, including public `/id` responses. The queue holds up to 128
+replies per destination across 128 waiting destinations. Excess replies
+are dropped with a warning. A confirmed 429 waits for at least
+`retry_after`, with three attempts in total. Restarting loses unsent
+command replies. Agent answers use the durable PostgreSQL queue.

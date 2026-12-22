@@ -38,6 +38,7 @@ type workers struct {
 	orphan                *dialog.Executor
 	group                 sync.WaitGroup
 	steps, streams, sends sync.Map
+	outbound              outbound
 	wake                  chan struct{}
 }
 
@@ -59,9 +60,9 @@ func (w *workers) run(ctx context.Context) error {
 	if err := dialog.Recover(ctx, w.pool, w.executor); err != nil {
 		return err
 	}
-	for _, b := range w.bots {
+	for id, b := range w.bots {
 		b.inbox.OnStop = w.interrupt
-		w.group.Go(func() { w.poll(ctx, b) })
+		w.group.Go(func() { w.poll(ctx, id, b) })
 	}
 	ticker := time.NewTicker(250 * time.Millisecond)
 	defer ticker.Stop()
@@ -79,20 +80,7 @@ func (w *workers) run(ctx context.Context) error {
 	return ctx.Err()
 }
 
-func (w *workers) poll(ctx context.Context, b bot) {
-	replies := make(chan dialog.Reply, 128)
-	w.group.Go(func() {
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case reply := <-replies:
-				if _, err := b.client.Send(ctx, reply.Topic, reply.Text, false); err != nil && ctx.Err() == nil {
-					slog.WarnContext(ctx, "Telegram command reply failed")
-				}
-			}
-		}
-	})
+func (w *workers) poll(ctx context.Context, id int64, b bot) {
 	for ctx.Err() == nil {
 		cursor, err := b.inbox.Cursor(ctx)
 		if err == nil {
@@ -102,14 +90,8 @@ func (w *workers) poll(ctx context.Context, b bot) {
 				out, e := b.inbox.Accept(ctx, page, next)
 				err = e
 				if err == nil {
+					w.outbound.enqueue(ctx, id, out)
 					w.notify()
-					for _, r := range out {
-						select {
-						case <-ctx.Done():
-							return
-						case replies <- r:
-						}
-					}
 				}
 			}
 		}
@@ -160,33 +142,7 @@ func (w *workers) schedule(ctx context.Context) error {
 			}
 		})
 	}
-	due, err := q.DueParts(ctx, 64)
-	if err != nil {
-		return err
-	}
-	for _, part := range due {
-		b, ok := w.bots[part.BotID]
-		if !ok {
-			continue
-		}
-		send, stop := context.WithCancel(ctx)
-		if _, busy := w.sends.LoadOrStore(part.DialogID, stop); busy {
-			stop()
-			continue
-		}
-		w.group.Go(func() {
-			defer w.sends.Delete(part.DialogID)
-			defer stop()
-			if err := delivery.Dispatch(send, w.pool, b.client, part); err != nil && ctx.Err() == nil {
-				slog.WarnContext(ctx, "Telegram delivery failed", "dialog", part.DialogID)
-				return
-			}
-			if err := b.executor.Compact(ctx, part.DialogID); err != nil && ctx.Err() == nil {
-				slog.WarnContext(ctx, "Failed to trim dialog history", "dialog", part.DialogID)
-			}
-		})
-	}
-	return nil
+	return w.scheduleSends(ctx, q)
 }
 
 func (w *workers) watch(ctx, op context.Context, s dialog.State) {
@@ -251,6 +207,11 @@ func (w *workers) watch(ctx, op context.Context, s dialog.State) {
 			}
 			return nil
 		})
+		if e, ok := errors.AsType[*orpheus.Error](err); ok && e.Status == 404 && e.Code == "session_not_found" {
+			if err = x.SessionMissing(stream, s); err == nil {
+				err = dialog.ErrReconnect
+			}
+		}
 		cancel()
 		if ctx.Err() == nil && !errors.Is(err, dialog.ErrReconnect) {
 			select {

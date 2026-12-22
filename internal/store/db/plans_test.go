@@ -42,7 +42,10 @@ func TestPlans(t *testing.T) {
  CASE WHEN d.id%500=0 AND n=5 THEN now() END,
  CASE WHEN d.id%1000=0 AND n=1 THEN '{}'::jsonb END
  FROM dialogs d CROSS JOIN LATERAL generate_series(1,d.last_seq) n;
- ANALYZE messages;`)
+ INSERT INTO deliveries(bot_id,dialog_id,generation,kind,source_id,part,body,rich,is_final,retry_at)
+ SELECT 1,i,1,'message',gen_random_uuid(),1,'answer',false,true,
+ CASE WHEN i%100=0 THEN now() END FROM generate_series(1,20000) i;
+ ANALYZE deliveries; ANALYZE dialogs; ANALYZE messages;`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,6 +67,7 @@ func TestPlans(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	explain(dueSends, []int64{100, 200})
 	now := time.Now()
 	for _, stage := range []string{"before", "after"} {
 		if stage == "after" {

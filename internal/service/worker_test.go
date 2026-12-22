@@ -24,8 +24,8 @@ import (
 )
 
 type fakeBot struct {
-	sent   chan string
-	typing atomic.Int32
+	sent    chan string
+	started chan struct{}
 }
 
 func (f *fakeBot) Poll(ctx context.Context, c telegram.Cursor) ([]telego.Update, telegram.Cursor, error) {
@@ -36,7 +36,13 @@ func (f *fakeBot) Poll(ctx context.Context, c telegram.Cursor) ([]telego.Update,
 	m := &telego.Message{MessageID: 1, Date: time.Now().Unix(), Chat: telego.Chat{ID: 7, Type: telego.ChatTypePrivate}, From: &telego.User{ID: 7}, Text: "check logs"}
 	return []telego.Update{{UpdateID: 1, Message: m}}, telegram.Cursor{Offset: 2, LastUpdate: time.Now()}, nil
 }
-func (f *fakeBot) Typing(context.Context, config.Topic) error { f.typing.Add(1); return nil }
+func (f *fakeBot) Typing(context.Context, config.Topic) error {
+	select {
+	case f.started <- struct{}{}:
+	default:
+	}
+	return nil
+}
 func (f *fakeBot) Send(ctx context.Context, t config.Topic, body string, rich bool) (int64, error) {
 	select {
 	case <-ctx.Done():
@@ -81,6 +87,7 @@ func TestPollToAnswer(t *testing.T) {
 		t.Fatal(err)
 	}
 	sid, rid := uuid.New(), uuid.New()
+	started := make(chan struct{}, 1)
 	var submissions atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/v1/sessions" {
@@ -97,6 +104,12 @@ func TestPollToAnswer(t *testing.T) {
 			t.Error("unexpected request", r.URL)
 			return
 		}
+		select {
+		case <-ctx.Done():
+			t.Error("typing did not start")
+			return
+		case <-started:
+		}
 		w.Header().Set("Content-Type", "text/event-stream")
 		// OpenCode can turn a comment into an answer under the same ID.
 		messageID := uuid.New()
@@ -111,7 +124,7 @@ func TestPollToAnswer(t *testing.T) {
 		t.Fatal(err)
 	}
 	x := &dialog.Executor{DB: pool, Core: core, Catalog: c, Routes: routes, Policies: map[string]dialog.Policy{"test": p}, Capacity: &dialog.Capacity{}}
-	tg := &fakeBot{sent: make(chan string, 4)}
+	tg := &fakeBot{started: started, sent: make(chan string, 4)}
 	w := &workers{pool: pool, bots: map[int64]bot{9: {tg, inbox, x}}, wake: make(chan struct{}, 1)}
 	done := make(chan error, 1)
 	go func() { done <- w.run(ctx) }()
@@ -136,8 +149,8 @@ func TestPollToAnswer(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if submissions.Load() != 1 || tg.typing.Load() == 0 {
-		t.Fatal(submissions.Load(), tg.typing.Load())
+	if submissions.Load() != 1 {
+		t.Fatal(submissions.Load())
 	}
 }
 
