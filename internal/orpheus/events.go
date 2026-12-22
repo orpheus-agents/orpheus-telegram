@@ -147,3 +147,32 @@ func (c *Client) Watch(ctx context.Context, sid uuid.UUID, after string, apply f
 	}
 	return io.ErrUnexpectedEOF
 }
+
+// FindMessage checks one clarification key. It never loads conversation
+// history to construct a replacement session.
+func (c *Client) FindMessage(ctx context.Context, op Operation) (*api.Message, error) {
+	key := op.Key.String()
+	res, err := c.api.GetHistory(ctx, op.SessionID, &api.GetHistoryParams{RunID: &op.RunID, MessageExternalKey: &key, Limit: new(2)})
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = res.Body.Close() }()
+	page, err := decode[struct {
+		Items []api.MessageItem `json:"items"`
+		Next  jsontext.Value    `json:"next_cursor"`
+	}](res)
+	if err != nil {
+		return nil, err
+	}
+	if res.StatusCode != http.StatusOK || page.Next.Kind() != 'n' || page.Items == nil || len(page.Items) > 1 {
+		return nil, errors.New("ambiguous clarification lookup")
+	}
+	if len(page.Items) == 0 {
+		return nil, nil
+	}
+	m := page.Items[0].Message
+	if m.ID == uuid.Nil || m.SessionID != op.SessionID || m.RunID != op.RunID || m.ExternalKey == nil || *m.ExternalKey != key || m.Role != api.User {
+		return nil, errors.New("mismatched clarification")
+	}
+	return &m, nil
+}

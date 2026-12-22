@@ -37,6 +37,7 @@ type Submission struct {
 	MaxTokens int64
 	Transfer  bool
 	Started   bool
+	Searched  bool
 	Import    *sandbox.Manifest
 	From      int64
 	Operation orpheus.Operation
