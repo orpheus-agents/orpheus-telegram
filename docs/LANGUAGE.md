@@ -8,5 +8,4 @@ Use the same catalog for all bots, including replies to `/id` outside
 a workflow. Only render connector messages through this catalog. Pass
 user messages, agent comments and final answers through unchanged.
 
-The renderer can be tested with `go test ./internal/localize`. The
-connector does not yet load it at startup.
+Test the catalog with `go test ./internal/localize`.

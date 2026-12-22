@@ -24,6 +24,9 @@ Read [README.md](README.md).
 
 ## Development workflow
 
+* Compare shared Orpheus behavior with the
+  [Mattermost connector](https://github.com/orpheus-agents/orpheus-mattermost)
+  and its tests. Check edge cases and cover intentional differences in tests.
 * Write comprehensive tests alongside each implementation.
 
 ## Documentation

@@ -19,3 +19,4 @@ then checks for [routing conflicts](ROUTING.md) across each bot's workflows.
 | `MAX_REQUEST_BYTES` | 1,048,576 bytes per Orpheus request. Accepts 16,384 through 1,048,576 inclusive. The hook and workflow instructions must fit a minimal session request |
 | `TELEGRAM_PROXY_URL` | No explicit proxy. Set an HTTP, HTTPS or SOCKS5 proxy for all bots |
 | `TELEGRAM_LANGUAGE` | [Connector messages](LANGUAGE.md) in English (`en`) or Russian (`ru`). Defaults to `en` |
+| `AGENTBOX_API_KEY`, `AGENTBOX_API_URL` | Optional [file import during a run](SANDBOX.md#files-sent-during-a-run) and SDK endpoint. Without a key, file requests wait for the next run |
