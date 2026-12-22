@@ -25,7 +25,8 @@ func TestPlans(t *testing.T) {
 		}
 	}
 	migrate("up")
-	migrate("down")
+	migrate("down") // Reply address
+	migrate("down") // Message indexes
 	c, err := pgx.Connect(ctx, dsn)
 	if err != nil {
 		t.Fatal(err)
@@ -67,14 +68,17 @@ func TestPlans(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	explain(dueSends, []int64{100, 200})
-	explain(discardProgress, 100, 1)
+
 	now := time.Now()
 	for _, stage := range []string{"before", "after"} {
 		if stage == "after" {
 			migrate("up")
 		}
 		t.Log(stage)
+		if stage == "after" {
+			explain(dueSends, []int64{100, 200})
+			explain(discardProgress, 100, 1)
+		}
 		explain(albumTail, 42, "album", 0)
 		explain(protectedPosition, 42, now, 0)
 	}

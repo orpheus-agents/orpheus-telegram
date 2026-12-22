@@ -21,6 +21,7 @@ import (
 	"github.com/orpheus-agents/orpheus-telegram/internal/orpheus"
 	"github.com/orpheus-agents/orpheus-telegram/internal/store/db"
 	"github.com/orpheus-agents/orpheus-telegram/internal/telegram"
+	api "github.com/orpheus-agents/orpheus/client"
 )
 
 type post struct{ path, key, body string }
@@ -80,7 +81,7 @@ func TestAdmissionLoop(t *testing.T) {
 		t.Fatal(err)
 	}
 	x := Executor{DB: pool, Core: core, Catalog: c, Routes: routes, Policies: map[string]Policy{"ops": p}}
-	add(1, "original")
+	add(41, "original")
 	q := db.New(pool)
 	ids, err := q.DueDialogs(ctx, 2)
 	if err != nil || len(ids) != 1 {
@@ -94,7 +95,7 @@ func TestAdmissionLoop(t *testing.T) {
 	if old.key == "" || old.path != "/api/v1/sessions" {
 		t.Fatal(old.path)
 	}
-	add(2, "followup")
+	add(42, "followup")
 	s, err := x.Step(ctx, id)
 	if err != nil || s.Session.ID != sid.String() || s.ProcessedThrough != 1 || s.Submit != nil {
 		t.Fatal(err)
@@ -113,7 +114,22 @@ func TestAdmissionLoop(t *testing.T) {
 	if follow := <-requests; !strings.HasSuffix(follow.path, "/messages") || strings.Contains(follow.body, "original") || !strings.Contains(follow.body, "followup") {
 		t.Fatal(follow.path)
 	}
-	add(3, "/new")
+	row, err := q.LockDialogByID(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restored, err := Load(row)
+	if err != nil || restored.Session.Anchor != 41 {
+		t.Fatal(restored.Session.Anchor, err)
+	}
+	answer := &api.Message{ID: uuid.New(), RunID: rid, Role: api.Assistant, Kind: new(api.Answer), Text: "done"}
+	if err := restored.Apply(ctx, q, p, c, sid.String(), orpheus.Event{ID: "1", Message: answer}); err != nil {
+		t.Fatal(err)
+	}
+	if parts, err := q.DueParts(ctx, 10); err != nil || len(parts) != 1 || !parts[0].IsFinal || parts[0].ReplyTo == nil || *parts[0].ReplyTo != 41 {
+		t.Fatal(parts, err)
+	}
+	add(43, "/new")
 	s, err = x.Step(ctx, id)
 	if err != nil || s.Cancel != nil || s.Session.ID != "" || s.Generation != 2 {
 		t.Fatal(err)
@@ -121,7 +137,7 @@ func TestAdmissionLoop(t *testing.T) {
 	if cancel := <-requests; !strings.HasSuffix(cancel.path, "/cancel") || len(requests) != 0 {
 		t.Fatal(cancel.path)
 	}
-	add(4, "fresh")
+	add(44, "fresh")
 	s, err = x.Step(ctx, id)
 	if err != nil || s.ProcessedThrough != 1 {
 		t.Fatal(err)

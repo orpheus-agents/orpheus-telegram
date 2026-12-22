@@ -14,7 +14,7 @@ func TestNextBatch(t *testing.T) {
 	now := time.Now()
 	rows := []db.Message{
 		{Seq: 3, Part: 1, ReadyAt: new(now.Add(time.Second))},
-		{Seq: 3, Part: 2, IsTrigger: true, Tags: []string{"ops"}, SentAt: now, ReadyAt: new(now.Add(1500 * time.Millisecond))},
+		{Seq: 3, Part: 2, IsTrigger: true, TelegramMessageID: 23, Tags: []string{"ops"}, SentAt: now, ReadyAt: new(now.Add(1500 * time.Millisecond))},
 		{Seq: 4, Part: 1, IsTrigger: true, Tags: []string{"other"}, SentAt: now},
 		{Seq: 5, Part: 1, ReadyAt: new(now.Add(5 * time.Second))},
 		{Seq: 6, Part: 1, IsTrigger: true, SentAt: now.Add(4 * time.Second)},
@@ -32,7 +32,7 @@ func TestNextBatch(t *testing.T) {
 		{4 * time.Second, 5 * time.Second, 6},
 	} {
 		b := NextBatch(rows, tc.window)
-		if b.First != 3 || b.Through != tc.through || !b.ReadyAt.Equal(now.Add(tc.wait)) || !slices.Equal(b.Tags, []string{"ops"}) {
+		if b.Anchor != 23 || b.First != 3 || b.Through != tc.through || !b.ReadyAt.Equal(now.Add(tc.wait)) || !slices.Equal(b.Tags, []string{"ops"}) {
 			t.Fatal(b)
 		}
 	}

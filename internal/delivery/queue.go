@@ -22,12 +22,15 @@ const maxAttempts = 3
 // Stage runs in the transaction consuming the source event. Only the
 // first part is initially eligible. Split long text on Unicode boundaries
 // and send it as plain text to avoid breaking Markdown across messages.
-func Stage(ctx context.Context, q *db.Queries, d db.Dialog, kind string, id uuid.UUID, body string, final bool) error {
+func Stage(ctx context.Context, q *db.Queries, d db.Dialog, kind string, id uuid.UUID, body string, final bool, anchor int64) error {
 	if id == uuid.Nil || strings.TrimSpace(body) == "" {
 		return errors.New("missing delivery source or body")
 	}
 	text := []rune(body)
 	p := db.StagePartParams{BotID: d.BotID, DialogID: d.ID, Generation: d.Generation, Kind: kind, SourceID: pgtype.UUID{Bytes: id, Valid: true}, Part: 1, Rich: final && len(text) <= 4096, IsFinal: final, RetryAt: new(time.Now())}
+	if final && d.ChatID < 0 && anchor > 0 {
+		p.ReplyTo = &anchor
+	}
 	for len(text) > 0 {
 		n := min(len(text), 4096)
 		p.Body = string(text[:n])
@@ -40,6 +43,7 @@ func Stage(ctx context.Context, q *db.Queries, d db.Dialog, kind string, id uuid
 			return err
 		}
 		p.Part++
+		p.ReplyTo = nil
 		p.RetryAt = nil
 	}
 	return nil
@@ -70,7 +74,7 @@ func Dispatch(ctx context.Context, pool *pgxpool.Pool, client Sender, candidate 
 	if err != nil || attempt.Part == 0 {
 		return err
 	}
-	id, sendErr := client.Send(ctx, topic, attempt.Body, telegram.SendOptions{Rich: attempt.Rich, Silent: attempt.Kind == "message" && !attempt.IsFinal})
+	id, sendErr := client.Send(ctx, topic, attempt.Body, telegram.SendOptions{Rich: attempt.Rich, ReplyTo: attempt.ReplyTo, Silent: attempt.Kind == "message" && !attempt.IsFinal})
 	// Commit the result even when shutdown races a successful send.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()

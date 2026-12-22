@@ -28,7 +28,7 @@ func workflow(t *testing.T, fields string) Workflow {
 
 func TestWorkflowDefaults(t *testing.T) {
 	w := workflow(t, "")
-	if w.ID != "ops" || w.Telegram.TokenEnv != "OPS_TOKEN" || w.Instructions != "Check incidents." || w.DirectMessages || !w.StartOnMention || !w.SendCommentary || w.Draining || w.MessageBatchWindow != 0 {
+	if w.ID != "ops" || w.Telegram.TokenEnv != "OPS_TOKEN" || w.Instructions != "Check incidents." || w.DirectMessages || !w.StartOnMention || w.RequestReactions || !w.SendCommentary || w.Draining || w.MessageBatchWindow != 0 {
 		t.Fatalf("unexpected workflow: %+v", w)
 	}
 	if w.Files != (Files{"telegram", 10 << 20, 20 << 20, 100 << 20}) || w.RunTimeoutSeconds != 3600 || w.HookTimeoutSeconds != 120 || w.MaxConcurrentRuns != 10 || w.InitialContextTokens != 100000 || w.MaxSessionTokens != 100000000 {
@@ -44,6 +44,7 @@ allowed_user_ids: [5555555555]
 trigger_bot_ids: [42]
 start_on_mention: false
 send_commentary_messages: false
+request_reactions: true
 message_batch_window: 250ms
 profile_by_tag:
   fast: {profile: quick, sandbox_template: small}
@@ -51,7 +52,7 @@ trigger_names: [Орфей]
 trigger_name_regex: 'ops-[0-9]+'
 files: {service: custom}
 `)
-	if w.StartOnMention || w.SendCommentary || w.MessageBatchWindow != 250*time.Millisecond || w.Files.Service != "custom" || w.Files.MaxFileBytes != 10<<20 || w.ProfileByTag["fast"] != (TagTarget{"quick", "small"}) {
+	if !w.RequestReactions || w.StartOnMention || w.SendCommentary || w.MessageBatchWindow != 250*time.Millisecond || w.Files.Service != "custom" || w.Files.MaxFileBytes != 10<<20 || w.ProfileByTag["fast"] != (TagTarget{"quick", "small"}) {
 		t.Fatalf("unexpected workflow: %+v", w)
 	}
 	r, err := NewRoutes(9, []Workflow{w})

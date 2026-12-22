@@ -24,8 +24,9 @@ import (
 )
 
 type fakeBot struct {
-	sent    chan string
-	started chan struct{}
+	reactions chan int64
+	sent      chan string
+	started   chan struct{}
 }
 
 func (f *fakeBot) Poll(ctx context.Context, c telegram.Cursor) ([]telego.Update, telegram.Cursor, error) {
@@ -35,6 +36,14 @@ func (f *fakeBot) Poll(ctx context.Context, c telegram.Cursor) ([]telego.Update,
 	}
 	m := &telego.Message{MessageID: 1, Date: time.Now().Unix(), Chat: telego.Chat{ID: 7, Type: telego.ChatTypePrivate}, From: &telego.User{ID: 7}, Text: "check logs"}
 	return []telego.Update{{UpdateID: 1, Message: m}}, telegram.Cursor{Offset: 2, LastUpdate: time.Now()}, nil
+}
+func (f *fakeBot) React(ctx context.Context, chatID, messageID int64) error {
+	select {
+	case f.reactions <- messageID:
+	case <-ctx.Done():
+	}
+	<-ctx.Done()
+	return ctx.Err()
 }
 func (f *fakeBot) Typing(context.Context, config.Topic) error {
 	select {
@@ -72,7 +81,7 @@ func TestPollToAnswer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	flow := config.Workflow{ID: "test", AllowedUserIDs: []int64{7}, DirectMessages: true, SendCommentary: true, MaxConcurrentRuns: 1, InitialContextTokens: 2000, Profile: "dev", SandboxTemplate: "linux", Files: config.Files{Service: "telegram"}, HookTimeoutSeconds: 30, MaxSessionTokens: 1000}
+	flow := config.Workflow{ID: "test", AllowedUserIDs: []int64{7}, DirectMessages: true, RequestReactions: true, SendCommentary: true, MaxConcurrentRuns: 1, InitialContextTokens: 2000, Profile: "dev", SandboxTemplate: "linux", Files: config.Files{Service: "telegram"}, HookTimeoutSeconds: 30, MaxSessionTokens: 1000}
 	p, err := dialog.NewPolicy(flow, 1<<20, false)
 	if err != nil {
 		t.Fatal(err)
@@ -133,7 +142,7 @@ func TestPollToAnswer(t *testing.T) {
 		t.Fatal(err)
 	}
 	x := &dialog.Executor{DB: pool, Core: core, Catalog: c, Routes: routes, Policies: map[string]dialog.Policy{"test": p}, Capacity: &dialog.Capacity{}}
-	tg := &fakeBot{started: started, sent: make(chan string, 4)}
+	tg := &fakeBot{reactions: make(chan int64, 2), started: started, sent: make(chan string, 4)}
 	w := &workers{pool: pool, bots: map[int64]bot{9: {tg, inbox, x}}, wake: make(chan struct{}, 1)}
 	done := make(chan error, 1)
 	go func() { done <- w.run(ctx) }()
@@ -160,6 +169,14 @@ func TestPollToAnswer(t *testing.T) {
 			break
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+	select {
+	case id := <-tg.reactions:
+		if id != 1 || len(tg.reactions) != 0 {
+			t.Fatal(id)
+		}
+	case <-ctx.Done():
+		t.Fatal("missing reaction")
 	}
 	if submissions.Load() != 1 {
 		t.Fatal(submissions.Load())

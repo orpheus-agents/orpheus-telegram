@@ -33,6 +33,7 @@ func TestEventCommit(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	s.Session.Anchor = 44
 	msg := &api.Message{ID: uuid.New(), RunID: rid, Role: api.Assistant, Kind: new(api.Progress), Text: "working"}
 	e := orpheus.Event{ID: "1", Message: msg}
 	s.Submit = &Submission{}
@@ -70,7 +71,7 @@ func TestEventCommit(t *testing.T) {
 		t.Fatal(s)
 	}
 	parts, err = q.DueParts(ctx, 10)
-	if err != nil || len(parts) != 1 || !parts[0].IsFinal || parts[0].Body != "done�" {
+	if err != nil || len(parts) != 1 || !parts[0].IsFinal || parts[0].Body != "done�" || parts[0].ReplyTo == nil || *parts[0].ReplyTo != 44 {
 		t.Fatal(parts)
 	}
 	if _, err := s.Stop(ctx, q, true, time.Now()); err != nil {

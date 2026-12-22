@@ -24,6 +24,7 @@ type transport interface {
 	delivery.Sender
 	Poll(context.Context, telegram.Cursor) ([]telego.Update, telegram.Cursor, error)
 	Typing(context.Context, config.Topic) error
+	React(context.Context, int64, int64) error
 }
 
 type bot struct {
@@ -143,6 +144,15 @@ func (w *workers) schedule(ctx context.Context) error {
 			}
 			if s.ID == 0 || op.Err() != nil {
 				return
+			}
+			if b, ok := w.bots[s.BotID]; ok && err == nil && s.StartedRun && s.Session.Anchor > 0 && b.executor.Policies[s.Workflow].Workflow.RequestReactions {
+				w.group.Go(func() {
+					short, cancel := context.WithTimeout(ctx, 3*time.Second)
+					defer cancel()
+					if err := b.client.React(short, s.ChatID, s.Session.Anchor); err != nil {
+						slog.DebugContext(ctx, "Telegram reaction failed", "dialog", s.ID)
+					}
+				})
 			}
 			if s.Active() && s.Cancel == nil && s.Submit == nil {
 				w.watch(ctx, op, s)

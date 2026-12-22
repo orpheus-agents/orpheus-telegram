@@ -133,18 +133,25 @@ func (c *Client) Typing(ctx context.Context, topic config.Topic) error {
 
 var ErrWrongDestination = errors.New("unexpected chat or topic in Telegram receipt")
 
-type SendOptions struct{ Rich, Silent bool }
+type SendOptions struct {
+	Rich, Silent bool
+	ReplyTo      *int64
+}
 
 // Send makes exactly one attempt. The delivery queue owns retries and
 // splitting a rejected rich message into plain text parts.
 func (c *Client) Send(ctx context.Context, topic config.Topic, body string, opts SendOptions) (int64, error) {
 	chat := telego.ChatID{ID: topic.ChatID}
+	var reply *telego.ReplyParameters
+	if topic.ChatID < 0 && opts.ReplyTo != nil {
+		reply = &telego.ReplyParameters{MessageID: int(*opts.ReplyTo), AllowSendingWithoutReply: true}
+	}
 	var m *telego.Message
 	var err error
 	if opts.Rich {
-		m, err = c.bot.SendRichMessage(ctx, &telego.SendRichMessageParams{ChatID: chat, MessageThreadID: threadID(topic), DisableNotification: opts.Silent, RichMessage: telego.InputRichMessage{Markdown: body}})
+		m, err = c.bot.SendRichMessage(ctx, &telego.SendRichMessageParams{ChatID: chat, MessageThreadID: threadID(topic), DisableNotification: opts.Silent, ReplyParameters: reply, RichMessage: telego.InputRichMessage{Markdown: body}})
 	} else {
-		m, err = c.bot.SendMessage(ctx, &telego.SendMessageParams{ChatID: chat, MessageThreadID: threadID(topic), DisableNotification: opts.Silent, Text: body})
+		m, err = c.bot.SendMessage(ctx, &telego.SendMessageParams{ChatID: chat, MessageThreadID: threadID(topic), DisableNotification: opts.Silent, ReplyParameters: reply, Text: body})
 	}
 	if err != nil {
 		return 0, safeError(ctx, err)
@@ -185,4 +192,10 @@ func (c checkedCaller) Call(ctx context.Context, url string, data *ta.RequestDat
 		}
 	}
 	return r, err
+}
+
+func (c *Client) React(ctx context.Context, chatID, messageID int64) error {
+	return safeError(ctx, c.bot.SetMessageReaction(ctx, &telego.SetMessageReactionParams{
+		ChatID: telego.ChatID{ID: chatID}, MessageID: int(messageID), Reaction: []telego.ReactionType{&telego.ReactionTypeEmoji{Type: "emoji", Emoji: "👀"}},
+	}))
 }

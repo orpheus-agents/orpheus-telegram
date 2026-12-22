@@ -56,7 +56,7 @@ func TestOutcomes(t *testing.T) {
 	p := testPolicy(t)
 	q, s, c := queued(t)
 	op := orpheus.Operation{Key: uuid.New()}
-	s.Submit = &Submission{Operation: op, Target: config.TagTarget{Profile: "test"}, Revision: p.Revision, MaxTokens: p.Workflow.MaxSessionTokens, Batch: conversation.Batch{First: 1, Through: 1}}
+	s.Submit = &Submission{Operation: op, Target: config.TagTarget{Profile: "test"}, Revision: p.Revision, MaxTokens: p.Workflow.MaxSessionTokens, Batch: conversation.Batch{First: 1, Through: 1, Anchor: 44}}
 	a := api.Accepted{SessionID: uuid.New(), RunID: uuid.New(), MessageID: uuid.New()}
 	if err := s.Accepted(ctx, q, uuid.New(), a); err != nil || s.ProcessedThrough != 0 {
 		t.Fatal(err)
@@ -64,6 +64,10 @@ func TestOutcomes(t *testing.T) {
 	if err := s.Accepted(ctx, q, op.Key, a); err != nil || s.Session.MaxTokens != 10000 || s.Session.Target.Profile != "test" || s.ProcessedThrough != 1 || !s.Active() {
 		t.Fatal(err)
 	}
+	if !s.StartedRun || s.Session.Anchor != 44 {
+		t.Fatal(s)
+	}
+	s.StartedRun = false
 	s.Session.Latest.Status = "running"
 	op.RunID, op.SessionID, op.Key = a.RunID, a.SessionID, uuid.New()
 	s.Submit = &Submission{Operation: op, From: 2, Batch: conversation.Batch{First: 3, Through: 3}}
@@ -72,7 +76,7 @@ func TestOutcomes(t *testing.T) {
 		t.Fatal(err)
 	}
 	pending, err := s.pending(ctx, q)
-	if err != nil || len(pending) != 1 || pending[0].MessageID != a.MessageID.String() || s.ProcessedThrough != 3 {
+	if s.StartedRun || s.Session.Anchor != 44 || err != nil || len(pending) != 1 || pending[0].MessageID != a.MessageID.String() || s.ProcessedThrough != 3 {
 		t.Fatal(pending, err)
 	}
 	s.Submit = &Submission{Operation: orpheus.Operation{Key: uuid.New()}, Batch: conversation.Batch{First: 4, Through: 4}}
