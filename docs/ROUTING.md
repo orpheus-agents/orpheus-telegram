@@ -17,9 +17,13 @@ keeps its own permissions even if the group route would allow the sender.
 
 ## Who can invoke the agent
 
-In a routed group, an empty `allowed_user_ids` list lets any member writing
-as themselves invoke the agent. A nonempty list restricts access to those
-users. Only bots listed in `trigger_bot_ids` can invoke the agent in groups.
+In a routed group, an empty `allowed_user_ids` list lets anyone who can
+post as themselves invoke the agent. The router does not check membership.
+Some [Telegram discussion groups](https://core.telegram.org/api/discussion#requiring-users-to-join-the-group)
+allow comments from people who have not joined. Set a nonempty list to
+restrict access to specific users.
+
+Only bots listed in `trigger_bot_ids` can invoke the agent in groups.
 The connector's own bot, anonymous admins and channel senders cannot.
 
 For a forwarded message, check the person who forwarded it. The original

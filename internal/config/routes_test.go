@@ -46,7 +46,7 @@ func TestRoutes(t *testing.T) {
 			{"human using bot id", "group", Topic{group, 0}, Sender{ID: 5}, "team", false},
 			{"own post", "group", Topic{-3, 0}, Sender{ID: 9, IsBot: true}, "open", false},
 			{"unknown bot", "group", Topic{-3, 0}, Sender{ID: 2, IsBot: true}, "open", false},
-			{"any member", "group", Topic{-3, 0}, Sender{ID: 2}, "open", true},
+			{"any human sender", "group", Topic{-3, 0}, Sender{ID: 2}, "open", true},
 			{"anonymous", "group", Topic{-3, 0}, Sender{ID: 2, OnBehalfOfChat: true}, "open", false},
 			{"missing author", "group", Topic{-3, 0}, Sender{}, "open", false},
 			{"channel", "channel", Topic{-3, 0}, Sender{ID: 2}, "", false},
@@ -73,8 +73,10 @@ func TestInvalidRoutes(t *testing.T) {
 		{ID: "other", TriggerBotIDs: []int64{-1}},
 		{ID: "other", TriggerBotIDs: []int64{9}},
 	} {
-		if _, err := NewRoutes(9, []Workflow{first, other}); err == nil {
-			t.Errorf("accepted %+v", other)
+		for _, pair := range [][]Workflow{{first, other}, {other, first}} {
+			if routes, err := NewRoutes(9, pair); err == nil || routes != nil {
+				t.Errorf("expected no routes and an error for %+v, got %v, %v", pair, routes, err)
+			}
 		}
 	}
 	if _, err := NewRoutes(0, nil); err == nil {
