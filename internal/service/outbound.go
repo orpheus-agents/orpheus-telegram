@@ -58,7 +58,9 @@ func (w *workers) scheduleReplies(ctx context.Context) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	for key, queue := range o.replies {
-		if _, busy := o.busy.LoadOrStore(key, true); busy {
+		send, cancel := context.WithCancel(ctx)
+		if _, busy := o.busy.LoadOrStore(key, cancel); busy {
+			cancel()
 			continue
 		}
 		body := queue[0]
@@ -68,6 +70,8 @@ func (w *workers) scheduleReplies(ctx context.Context) {
 			o.replies[key] = queue[1:]
 		}
 		w.group.Go(func() {
+			ctx := send
+			defer cancel()
 			defer o.busy.Delete(key)
 			for attempt := 1; attempt <= 3; attempt++ {
 				_, err := w.bots[key.bot].client.Send(ctx, key.topic, body, telegram.SendOptions{})
@@ -123,11 +127,11 @@ func (w *workers) scheduleSends(ctx context.Context, q *db.Queries) error {
 				defer w.sends.Delete(part.DialogID)
 				defer stop()
 				if err := delivery.Dispatch(send, w.pool, b.client, part); err != nil && ctx.Err() == nil {
-					slog.WarnContext(ctx, "Telegram delivery failed", "dialog", part.DialogID)
+					slog.WarnContext(ctx, "Telegram delivery failed", "dialog_id", part.DialogID)
 					return
 				}
 				if err := b.executor.Compact(ctx, part.DialogID); err != nil && ctx.Err() == nil {
-					slog.WarnContext(ctx, "Failed to trim dialog history", "dialog", part.DialogID)
+					slog.WarnContext(ctx, "Failed to trim dialog history", "dialog_id", part.DialogID)
 				}
 			})
 		}
@@ -136,4 +140,22 @@ func (w *workers) scheduleSends(ctx context.Context, q *db.Queries) error {
 		}
 	}
 	return nil
+}
+
+// A migrated group may also have /id replies without a dialog row.
+func (o *outbound) drop(botID, chatID int64) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	for key := range o.replies {
+		if key.bot == botID && key.topic.ChatID == chatID {
+			delete(o.replies, key)
+		}
+	}
+	o.busy.Range(func(k, v any) bool {
+		key := k.(address)
+		if cancel, ok := v.(context.CancelFunc); ok && key.bot == botID && key.topic.ChatID == chatID {
+			cancel()
+		}
+		return true
+	})
 }

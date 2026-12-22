@@ -37,11 +37,11 @@ func NewRoutes(botID int64, workflows []Workflow) (*Routes, error) {
 		seen[w.ID] = true
 		for _, user := range w.AllowedUserIDs {
 			if user <= 0 {
-				return nil, fmt.Errorf("workflow %q: invalid user ID %d", w.ID, user)
+				return nil, fmt.Errorf("workflow %q: invalid user ID", w.ID)
 			}
 			if w.DirectMessages {
 				if other, ok := r.direct[user]; ok {
-					return nil, fmt.Errorf("direct messages for user %d routed to both %q and %q", user, other, w.ID)
+					return nil, fmt.Errorf("overlapping direct message routes for %q and %q", other, w.ID)
 				}
 				r.direct[user] = w.ID
 			}
@@ -76,7 +76,7 @@ func NewRoutes(botID int64, workflows []Workflow) (*Routes, error) {
 
 func (r *Routes) add(topic Topic, route groupRoute) error {
 	if topic.ChatID >= 0 {
-		return fmt.Errorf("workflow %q: invalid group ID %d", route.workflow, topic.ChatID)
+		return fmt.Errorf("workflow %q: invalid group ID", route.workflow)
 	}
 	if other, ok := r.groups[topic]; ok {
 		return fmt.Errorf("chat %d topic %d routed to both %q and %q", topic.ChatID, topic.TopicID, other.workflow, route.workflow)

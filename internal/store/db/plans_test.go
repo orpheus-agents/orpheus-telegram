@@ -25,6 +25,7 @@ func TestPlans(t *testing.T) {
 		}
 	}
 	migrate("up")
+	migrate("down") // Group retirement and run IDs
 	migrate("down") // Reply context
 	migrate("down") // Reply address
 	migrate("down") // Message indexes

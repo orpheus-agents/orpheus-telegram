@@ -86,3 +86,9 @@ sent receipts, pending answers and notices for retained routes. This
 also covers retries scheduled by older versions whose terminal events
 will never replay. New events enforce the same rule under the dialog
 lock. Dispatch checks every receipt, including sends queued before upgrade.
+
+Migration 5 records retired groups by bot and old chat ID. Migration updates
+commit the retirement, reset and cursor together. On each page the cursor
+query checks group IDs against the composite primary key. Delayed messages
+cannot restart old work after a restart. The optional delivery run ID
+belongs to the event that created the part and survives retries.

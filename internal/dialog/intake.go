@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json/v2"
 	"errors"
+	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -15,15 +17,17 @@ import (
 	"github.com/orpheus-agents/orpheus-telegram/internal/store"
 	"github.com/orpheus-agents/orpheus-telegram/internal/store/db"
 	"github.com/orpheus-agents/orpheus-telegram/internal/telegram"
+	"github.com/orpheus-agents/orpheus-telegram/internal/telemetry"
 )
 
 type Inbox struct {
-	OnStop  func(int64, bool)
-	pool    *pgxpool.Pool
-	botID   int64
-	router  *telegram.Router
-	flows   map[string]config.Workflow
-	catalog *localize.Catalog
+	OnMigration func(int64, int64)
+	OnStop      func(int64, bool)
+	pool        *pgxpool.Pool
+	botID       int64
+	router      *telegram.Router
+	flows       map[string]config.Workflow
+	catalog     *localize.Catalog
 }
 
 type Reply struct {
@@ -65,12 +69,23 @@ func (in *Inbox) Accept(ctx context.Context, page []telego.Update, next telegram
 	}
 	var replies []Reply
 	stops := map[int64]bool{}
+	moved := map[int64]int64{}
 	err := pgx.BeginFunc(ctx, in.pool, func(tx pgx.Tx) error {
 		q := db.New(tx)
 		if err := q.EnsureBot(ctx, in.botID); err != nil {
 			return err
 		}
-		cursor, err := q.LockCursor(ctx, in.botID)
+		var chats []int64
+		for i := range page {
+			m := page[i].Message
+			if m == nil {
+				m = page[i].EditedMessage
+			}
+			if m != nil && m.Chat.ID < 0 {
+				chats = append(chats, m.Chat.ID)
+			}
+		}
+		cursor, err := q.LockCursor(ctx, db.LockCursorParams{BotID: in.botID, PageChats: chats})
 		if err != nil {
 			return err
 		}
@@ -106,6 +121,20 @@ func (in *Inbox) Accept(ctx context.Context, page []telego.Update, next telegram
 				continue
 			}
 			m := u.Message
+			if oldID, newID, ok := migration(m); ok {
+				count, err := q.RetireGroup(ctx, db.RetireGroupParams{BotID: in.botID, ChatID: oldID})
+				if err != nil {
+					return err
+				}
+				if count == 0 {
+					continue
+				}
+				if err := in.resetGroup(ctx, q, oldID, now, stops); err != nil {
+					return err
+				}
+				moved[oldID] = newID
+				continue
+			}
 			if m == nil {
 				m = u.EditedMessage
 			}
@@ -113,7 +142,15 @@ func (in *Inbox) Accept(ctx context.Context, page []telego.Update, next telegram
 				continue
 			}
 			edit := u.EditedMessage != nil
+			if _, retired := moved[m.Chat.ID]; retired || slices.Contains(cursor.Retired, m.Chat.ID) {
+				continue
+			}
 			d := in.router.Decide(m, edit)
+			level := slog.LevelDebug
+			if d.Action == telegram.Invoke || d.Action == telegram.Command {
+				level = slog.LevelInfo
+			}
+			slog.Log(ctx, level, "Telegram routing decision", "update_id", u.UpdateID, "bot_id", in.botID, "chat_id", telemetry.Chat(m.Chat.ID), "topic_id", d.Topic.TopicID, "message_id", m.MessageID, "workflow", d.Workflow, "reason", d.Reason)
 			if d.Action == telegram.Ignore {
 				continue
 			}
@@ -133,6 +170,13 @@ func (in *Inbox) Accept(ctx context.Context, page []telego.Update, next telegram
 	})
 	if err != nil {
 		return nil, err
+	}
+	for oldID, newID := range moved {
+		if in.OnMigration != nil {
+			in.OnMigration(in.botID, oldID)
+		}
+		replies = slices.DeleteFunc(replies, func(r Reply) bool { return r.Topic.ChatID == oldID })
+		slog.WarnContext(ctx, "Telegram group migrated, configure the new group ID in workflow routes", "bot_id", in.botID, "old_chat_id", oldID, "new_chat_id", newID)
 	}
 	if in.OnStop != nil {
 		for id, reset := range stops {
@@ -255,11 +299,32 @@ func (in *Inbox) membership(ctx context.Context, q *db.Queries, change *telego.C
 	if !absent(change.NewChatMember) && !absent(change.OldChatMember) {
 		return nil
 	}
-	rows, err := q.LockGroup(ctx, db.LockGroupParams{BotID: in.botID, ChatID: change.Chat.ID})
+	return in.resetGroup(ctx, q, change.Chat.ID, now, stops)
+}
+
+func migration(m *telego.Message) (int64, int64, bool) {
+	if m == nil || m.Chat.ID >= 0 || m.ForwardOrigin != nil {
+		return 0, 0, false
+	}
+	if m.Chat.Type == telego.ChatTypeGroup && m.MigrateToChatID < 0 && m.MigrateToChatID != m.Chat.ID {
+		return m.Chat.ID, m.MigrateToChatID, true
+	}
+	if m.Chat.Type == telego.ChatTypeSupergroup && m.MigrateFromChatID < 0 && m.MigrateFromChatID != m.Chat.ID {
+		return m.MigrateFromChatID, m.Chat.ID, true
+	}
+	return 0, 0, false
+}
+
+func (in *Inbox) resetGroup(ctx context.Context, q *db.Queries, chatID int64, now time.Time, stops map[int64]bool) error {
+	rows, err := q.LockGroup(ctx, db.LockGroupParams{BotID: in.botID, ChatID: chatID})
 	if err != nil {
 		return err
 	}
 	for _, row := range rows {
+		// The matching migration event may arrive on a later page.
+		if row.LastSeq == 0 && len(row.SessionState) == 0 && len(row.PendingOperation) == 0 {
+			continue
+		}
 		s, err := Load(row)
 		if err != nil {
 			return err

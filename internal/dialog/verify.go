@@ -57,7 +57,7 @@ func (x *Executor) verifyDelivery(ctx context.Context, s State) (State, error) {
 			if err != nil {
 				return err
 			}
-			if err := current.notice(ctx, q, x.Catalog, localize.Undelivered, "rejection", id); err != nil {
+			if err := current.notice(ctx, q, x.Catalog, localize.Undelivered, "rejection", id, rid); err != nil {
 				return err
 			}
 			return current.track(ctx, q, f.From, nil)

@@ -11,7 +11,7 @@ import (
 )
 
 const dueSends = `-- name: DueSends :many
-SELECT p.bot_id, p.dialog_id, p.generation, p.kind, p.source_id, p.part, p.body, p.rich, p.is_final, p.attempts, p.retry_at, p.telegram_message_id, p.failed, p.reply_to, d.chat_id, d.topic_id
+SELECT p.bot_id, p.dialog_id, p.generation, p.kind, p.source_id, p.part, p.body, p.rich, p.is_final, p.attempts, p.retry_at, p.telegram_message_id, p.failed, p.reply_to, p.run_id, d.chat_id, d.topic_id
 FROM deliveries p
 JOIN dialogs d ON d.id = p.dialog_id AND d.generation = p.generation
 WHERE p.retry_at <= now() AND p.dialog_id <> ALL($1::bigint[])
@@ -48,6 +48,7 @@ func (q *Queries) DueSends(ctx context.Context, skipped []int64) ([]DueSendsRow,
 			&i.Delivery.TelegramMessageID,
 			&i.Delivery.Failed,
 			&i.Delivery.ReplyTo,
+			&i.Delivery.RunID,
 			&i.ChatID,
 			&i.TopicID,
 		); err != nil {

@@ -83,7 +83,7 @@ func TestRecoverOldProgress(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, final := range []bool{false, true} {
-			if err := delivery.Stage(ctx, q, s.Dialog, "message", uuid.New(), "test", final, 0); err != nil {
+			if err := delivery.Stage(ctx, q, s.Dialog, delivery.Source{Kind: "message", ID: uuid.New()}, "test", final, 0); err != nil {
 				t.Fatal(err)
 			}
 		}

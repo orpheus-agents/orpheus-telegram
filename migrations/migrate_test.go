@@ -57,6 +57,12 @@ func TestSchema(t *testing.T) {
 	exec(delivery+"9)", true)
 	exec(delivery+"10)", false)
 	exec("UPDATE deliveries SET failed=true,retry_at=now()", false)
+	exec("INSERT INTO retired_groups VALUES (9,-1),(10,-1)", true)
+	exec("INSERT INTO retired_groups VALUES (9,-1)", false)
+	exec("SELECT run_id FROM deliveries", true)
+	migrate("down")
+	exec("SELECT * FROM retired_groups", false)
+	exec("SELECT run_id FROM deliveries", false)
 	exec("SELECT reply_context FROM messages", true)
 	migrate("down")
 	exec("SELECT reply_context FROM messages", false)
@@ -69,6 +75,7 @@ func TestSchema(t *testing.T) {
 	for _, cmd := range []string{"down", "up", "down"} {
 		migrate(cmd)
 		if cmd == "up" {
+			migrate("down")
 			migrate("down")
 			migrate("down")
 		}

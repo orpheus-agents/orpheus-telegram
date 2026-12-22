@@ -25,6 +25,7 @@ const (
 )
 
 type Decision struct {
+	Reason   string
 	Quote    *Quote
 	Action   Action
 	Topic    config.Topic
@@ -103,16 +104,16 @@ func replyToBot(m *telego.Message, botID int64) bool {
 // Callers retain the original content only for Collect and Invoke.
 func (r *Router) Decide(m *telego.Message, edited bool) Decision {
 	if m.MessageID <= 0 || m.From != nil && m.From.ID == r.bot.ID {
-		return Decision{}
+		return Decision{Reason: "self_or_invalid"}
 	}
 	switch m.Chat.Type {
 	case telego.ChatTypePrivate, telego.ChatTypeGroup, telego.ChatTypeSupergroup:
 	default:
-		return Decision{}
+		return Decision{Reason: "unsupported_chat"}
 	}
 	topic, ok := messageTopic(m)
 	if !ok {
-		return Decision{}
+		return Decision{Reason: "invalid_topic"}
 	}
 	d := Decision{Topic: topic}
 	if m.From != nil {
@@ -131,42 +132,60 @@ func (r *Router) Decide(m *telego.Message, edited bool) Decision {
 	content := parseContent(text, entities, r.bot, t.names)
 	if content.command != "" && m.ForwardOrigin == nil {
 		if edited || d.Sender.IsBot || d.Sender.OnBehalfOfChat || d.Sender.ID <= 0 {
-			return Decision{}
+			d.Reason = "command_sender"
+			return d
 		}
 		cmd, target, addressed := strings.Cut(content.command, "@")
 		if addressed && !strings.EqualFold(target, r.bot.Username) {
-			return Decision{}
+			d.Reason = "other_bot"
+			return d
 		}
 		switch cmd {
 		case "/id":
 		case "/help", "/status", "/stop", "/new":
 			if !allowed {
-				return Decision{}
+				d.Reason = "command_denied"
+				return d
 			}
 		default:
-			return Decision{}
+			d.Reason = "unknown_command"
+			return d
 		}
 		d.Action, d.Command = Command, cmd
+		d.Reason = "command"
 		return d
 	}
-	if workflow == "" || m.Animation != nil || m.Sticker != nil || m.VideoNote != nil {
-		return Decision{}
+	if workflow == "" {
+		d.Reason = "no_route_or_bot_denied"
+		return d
+	}
+	if m.Animation != nil || m.Sticker != nil || m.VideoNote != nil {
+		d.Reason = "unsupported_content"
+		return d
 	}
 	addressed := m.Chat.Type == telego.ChatTypePrivate || content.mention || content.named || !content.other && replyToBot(m, r.bot.ID)
 	if m.Voice != nil {
 		if !edited && allowed && addressed {
+			d.Reason = "voice_notice"
 			d.Action = UnsupportedVoice
 			return d
 		}
-		return Decision{}
+		d.Reason = "voice"
+		return d
 	}
 	if m.Text == "" && len(m.Photo) == 0 && m.Document == nil && m.Audio == nil && m.Video == nil {
-		return Decision{}
+		d.Reason = "unsupported_content"
+		return d
 	}
 	d.Quote = r.quote(m.ReplyToMessage, d.Topic)
 	d.Action = Collect
+	d.Reason = "discussion"
+	if !allowed {
+		d.Reason = "context_only"
+	}
 	if allowed && (addressed || t.every) {
 		d.Action, d.Tags = Invoke, content.tags
+		d.Reason = "trigger"
 	}
 	return d
 }

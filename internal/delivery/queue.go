@@ -4,6 +4,7 @@ package delivery
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -15,19 +16,25 @@ import (
 	"github.com/orpheus-agents/orpheus-telegram/internal/config"
 	"github.com/orpheus-agents/orpheus-telegram/internal/store/db"
 	"github.com/orpheus-agents/orpheus-telegram/internal/telegram"
+	"github.com/orpheus-agents/orpheus-telegram/internal/telemetry"
 )
 
 const maxAttempts = 3
 
+type Source struct {
+	Kind      string
+	ID, RunID uuid.UUID
+}
+
 // Stage runs in the transaction consuming the source event. Only the
 // first part is initially eligible. Split long text on Unicode boundaries
 // and send it as plain text to avoid breaking Markdown across messages.
-func Stage(ctx context.Context, q *db.Queries, d db.Dialog, kind string, id uuid.UUID, body string, final bool, anchor int64) error {
-	if id == uuid.Nil || strings.TrimSpace(body) == "" {
+func Stage(ctx context.Context, q *db.Queries, d db.Dialog, source Source, body string, final bool, anchor int64) error {
+	if source.ID == uuid.Nil || strings.TrimSpace(body) == "" {
 		return errors.New("missing delivery source or body")
 	}
 	text := []rune(body)
-	p := db.StagePartParams{BotID: d.BotID, DialogID: d.ID, Generation: d.Generation, Kind: kind, SourceID: pgtype.UUID{Bytes: id, Valid: true}, Part: 1, Rich: final && len(text) <= 4096, IsFinal: final, RetryAt: new(time.Now())}
+	p := db.StagePartParams{BotID: d.BotID, DialogID: d.ID, Generation: d.Generation, Kind: source.Kind, SourceID: pgtype.UUID{Bytes: source.ID, Valid: true}, RunID: pgtype.UUID{Bytes: source.RunID, Valid: source.RunID != uuid.Nil}, Part: 1, Rich: final && len(text) <= 4096, IsFinal: final, RetryAt: new(time.Now())}
 	if final && d.ChatID < 0 && anchor > 0 {
 		p.ReplyTo = &anchor
 	}
@@ -58,6 +65,7 @@ type Sender interface {
 // Telegram HTTP timeout. A crash can duplicate only an unconfirmed part.
 func Dispatch(ctx context.Context, pool *pgxpool.Pool, client Sender, candidate db.Delivery) error {
 	var attempt db.Delivery
+	var workflow string
 	var topic config.Topic
 	err := locked(ctx, pool, candidate, func(q *db.Queries, d db.Dialog, p db.Delivery) error {
 		if p.RetryAt == nil || p.RetryAt.After(time.Now()) || p.Attempts != candidate.Attempts {
@@ -67,6 +75,7 @@ func Dispatch(ctx context.Context, pool *pgxpool.Pool, client Sender, candidate 
 			return finish(ctx, q, p, nil, nil, true)
 		}
 		topic = config.Topic{ChatID: d.ChatID, TopicID: d.TopicID}
+		workflow = d.Workflow
 		attempt = p
 		attempt.Attempts++
 		return q.AttemptPart(ctx, db.AttemptPartParams{BotID: p.BotID, Kind: p.Kind, SourceID: p.SourceID, Part: p.Part, RetryAt: new(time.Now().Add(time.Minute))})
@@ -75,6 +84,23 @@ func Dispatch(ctx context.Context, pool *pgxpool.Pool, client Sender, candidate 
 		return err
 	}
 	id, sendErr := client.Send(ctx, topic, attempt.Body, telegram.SendOptions{Rich: attempt.Rich, ReplyTo: attempt.ReplyTo, Silent: attempt.Kind == "message" && !attempt.IsFinal})
+	log := slog.With("bot_id", attempt.BotID, "chat_id", telemetry.Chat(topic.ChatID), "topic_id", topic.TopicID, "workflow", workflow, "dialog_id", attempt.DialogID, "source_id", uuid.UUID(attempt.SourceID.Bytes), "part", attempt.Part, "attempt", attempt.Attempts)
+	if attempt.RunID.Valid {
+		log = log.With("run_id", uuid.UUID(attempt.RunID.Bytes))
+	}
+	if sendErr == nil {
+		log.InfoContext(ctx, "Telegram send", "result", "sent", "message_id", id)
+	} else {
+		reason := "transport"
+		code := 0
+		if e, ok := errors.AsType[*telegram.APIError](sendErr); ok {
+			reason = "api"
+			code = e.Code
+		} else if errors.Is(sendErr, telegram.ErrWrongDestination) {
+			reason = "wrong_destination"
+		}
+		log.WarnContext(ctx, "Telegram send", "result", "failed", "reason", reason, "code", code)
+	}
 	// Commit the result even when shutdown races a successful send.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()

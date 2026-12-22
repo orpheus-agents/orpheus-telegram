@@ -20,3 +20,24 @@ then checks for [routing conflicts](ROUTING.md) across each bot's workflows.
 | `TELEGRAM_PROXY_URL` | No explicit proxy. Set an HTTP, HTTPS or SOCKS5 proxy for all bots |
 | `TELEGRAM_LANGUAGE` | [Connector messages](LANGUAGE.md) in English (`en`) or Russian (`ru`). Defaults to `en` |
 | `AGENTBOX_API_KEY`, `AGENTBOX_API_URL` | Optional [file import during a run](SANDBOX.md#files-sent-during-a-run) and SDK endpoint. Without a key, file requests wait for the next run |
+
+## Logs and group migration
+
+Logs are JSON on stderr. Set `LOG_LEVEL=debug` to see skipped messages
+and context-only decisions. Correlate updates, accepted runs and sends
+by workflow, chat, topic, message and dialog IDs. Private chat identifiers
+are pseudonymous and change on restart. Group IDs remain visible.
+
+When Telegram reports a group upgrade, check the warning for
+`old_chat_id` and `new_chat_id`. Update the workflow routes explicitly
+and restart. Either migration event resets all dialogs under the old ID,
+withdraws pending work and requests cancellation of active runs. The new
+group inherits no access, history or replies. No webhook or extra poller
+is required.
+
+Routing decisions after route lookup, accepted runs and sends include
+`bot_id`, `chat_id`, normalized `topic_id` and `workflow`. Match an incoming
+`message_id` to the accepted trigger. Join accepted and finished runs and
+their queued sends by `run_id`, even when a later run has started. A send's
+`source_id` identifies the outbox item. Its `message_id` is the Telegram
+receipt. Pre-upgrade rows and local notices without a run omit `run_id`.

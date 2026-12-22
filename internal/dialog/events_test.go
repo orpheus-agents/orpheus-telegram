@@ -71,7 +71,7 @@ func TestEventCommit(t *testing.T) {
 		t.Fatal(s)
 	}
 	parts, err = q.DueParts(ctx, 10)
-	if err != nil || len(parts) != 1 || !parts[0].IsFinal || parts[0].Body != "done�" || parts[0].ReplyTo == nil || *parts[0].ReplyTo != 44 {
+	if err != nil || len(parts) != 1 || !parts[0].IsFinal || parts[0].Body != "done�" || !parts[0].RunID.Valid || parts[0].RunID.Bytes != rid || parts[0].ReplyTo == nil || *parts[0].ReplyTo != 44 {
 		t.Fatal(parts)
 	}
 	if _, err := s.Stop(ctx, q, true, time.Now()); err != nil {

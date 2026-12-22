@@ -29,7 +29,7 @@ func TestRetireCompletedOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	for range 2 {
-		if err := delivery.Stage(ctx, q, d, "message", uuid.New(), "test", true, 0); err != nil {
+		if err := delivery.Stage(ctx, q, d, delivery.Source{Kind: "message", ID: uuid.New()}, "test", true, 0); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -107,7 +107,9 @@ func TestCompactMultipartAndHistory(t *testing.T) {
 	if err := s.Save(ctx, q); err != nil {
 		t.Fatal(err)
 	}
-	if err := delivery.Stage(ctx, q, s.Dialog, "message", uuid.New(), strings.Repeat("x", 4500), true, 0); err != nil {
+	rid := uuid.New()
+	s.Session.Latest = conversation.Run{ID: rid.String(), Status: "completed"}
+	if err := delivery.Stage(ctx, q, s.Dialog, delivery.Source{Kind: "message", ID: uuid.New(), RunID: rid}, strings.Repeat("x", 4500), true, 0); err != nil {
 		t.Fatal(err)
 	}
 	parts, err := q.DueParts(ctx, 10)
@@ -134,6 +136,15 @@ func TestCompactMultipartAndHistory(t *testing.T) {
 		}
 	}
 	check(2)
+	key := uuid.New()
+	s.Submit = &Submission{Operation: orpheus.Operation{Key: key}, Batch: conversation.Batch{First: 3, Through: 3}}
+	if err := s.Accepted(ctx, q, key, api.Accepted{SessionID: uuid.New(), RunID: uuid.New(), MessageID: uuid.New()}); err != nil {
+		t.Fatal(err)
+	}
+	retry, err := q.LockPart(ctx, db.LockPartParams{BotID: s.BotID, Kind: part.Kind, SourceID: part.SourceID, Part: 2})
+	if err != nil || !retry.RunID.Valid || retry.RunID.Bytes != rid || retry.RetryAt == nil {
+		t.Fatal(retry, err)
+	}
 	rows, err := q.RecentMessages(ctx, db.RecentMessagesParams{DialogID: s.ID, Through: 4})
 	if err != nil || len(rows) != 2 {
 		t.Fatal("expected protected triggers only", len(rows), err)

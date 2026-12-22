@@ -7,15 +7,48 @@ package db
 
 import (
 	"context"
+	"time"
 )
 
 const lockCursor = `-- name: LockCursor :one
-SELECT bot_id, next_offset, last_update_at FROM bots WHERE bot_id = $1 FOR UPDATE
+SELECT next_offset, last_update_at, ARRAY(
+    SELECT g.chat_id FROM retired_groups g
+    WHERE g.bot_id = b.bot_id AND g.chat_id = ANY($2::bigint[])
+)::bigint[] AS retired
+FROM bots b WHERE b.bot_id = $1 FOR UPDATE
 `
 
-func (q *Queries) LockCursor(ctx context.Context, botID int64) (Bot, error) {
-	row := q.db.QueryRow(ctx, lockCursor, botID)
-	var i Bot
-	err := row.Scan(&i.BotID, &i.NextOffset, &i.LastUpdateAt)
+type LockCursorParams struct {
+	BotID     int64
+	PageChats []int64
+}
+
+type LockCursorRow struct {
+	NextOffset   *int64
+	LastUpdateAt *time.Time
+	Retired      []int64
+}
+
+func (q *Queries) LockCursor(ctx context.Context, arg LockCursorParams) (LockCursorRow, error) {
+	row := q.db.QueryRow(ctx, lockCursor, arg.BotID, arg.PageChats)
+	var i LockCursorRow
+	err := row.Scan(&i.NextOffset, &i.LastUpdateAt, &i.Retired)
 	return i, err
+}
+
+const retireGroup = `-- name: RetireGroup :execrows
+INSERT INTO retired_groups (bot_id, chat_id) VALUES ($1, $2) ON CONFLICT DO NOTHING
+`
+
+type RetireGroupParams struct {
+	BotID  int64
+	ChatID int64
+}
+
+func (q *Queries) RetireGroup(ctx context.Context, arg RetireGroupParams) (int64, error) {
+	result, err := q.db.Exec(ctx, retireGroup, arg.BotID, arg.ChatID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
