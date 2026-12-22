@@ -119,3 +119,18 @@ func (c *Client) Cancel(ctx context.Context, sid, rid uuid.UUID) (api.Cancelled,
 	}
 	return cancelled, err
 }
+
+// Run is used to follow cancellation when no stream remains attached or
+// verify that the agent still accepts a direct file import.
+func (c *Client) Run(ctx context.Context, sid, rid uuid.UUID) (api.Run, error) {
+	res, err := c.api.GetRun(ctx, sid, rid)
+	if err != nil {
+		return api.Run{}, err
+	}
+	defer func() { _ = res.Body.Close() }()
+	r, err := decode[api.Run](res)
+	if err == nil && (res.StatusCode != http.StatusOK || r.SessionID != sid || r.ID != rid || r.Status == "") {
+		return api.Run{}, errors.New("invalid Orpheus run")
+	}
+	return r, err
+}
