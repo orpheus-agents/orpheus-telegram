@@ -10,7 +10,7 @@
 # Orpheus + Telegram
 
 A Go connector for [Orpheus](https://orpheus-agents.github.io/) that lets you
-talk to agents in Telegram. The connector is under development.
+talk to agents in Telegram.
 
 ## License
 
