@@ -69,7 +69,9 @@ func (q *Queries) AttemptPart(ctx context.Context, arg AttemptPartParams) error 
 }
 
 const dueParts = `-- name: DueParts :many
-SELECT bot_id, dialog_id, generation, kind, source_id, part, body, rich, is_final, attempts, retry_at, telegram_message_id, failed FROM deliveries WHERE retry_at <= now() ORDER BY retry_at LIMIT $1
+SELECT p.bot_id, p.dialog_id, p.generation, p.kind, p.source_id, p.part, p.body, p.rich, p.is_final, p.attempts, p.retry_at, p.telegram_message_id, p.failed FROM deliveries p
+JOIN dialogs d ON d.id = p.dialog_id AND d.generation = p.generation
+WHERE p.retry_at <= now() ORDER BY p.retry_at LIMIT $1
 `
 
 func (q *Queries) DueParts(ctx context.Context, limit int32) ([]Delivery, error) {

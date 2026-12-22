@@ -3,7 +3,9 @@ INSERT INTO deliveries (bot_id, dialog_id, generation, kind, source_id, part, bo
 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT DO NOTHING;
 
 -- name: DueParts :many
-SELECT * FROM deliveries WHERE retry_at <= now() ORDER BY retry_at LIMIT $1;
+SELECT p.* FROM deliveries p
+JOIN dialogs d ON d.id = p.dialog_id AND d.generation = p.generation
+WHERE p.retry_at <= now() ORDER BY p.retry_at LIMIT $1;
 
 -- name: LockPart :one
 SELECT * FROM deliveries WHERE bot_id = $1 AND kind = $2 AND source_id = $3 AND part = $4 FOR UPDATE;

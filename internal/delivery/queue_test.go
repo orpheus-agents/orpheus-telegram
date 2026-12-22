@@ -72,7 +72,7 @@ func TestDelivery(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	text := strings.Repeat("ё", 4096) + "🙂"
+	text := strings.Repeat("ё", 4096) + strings.Repeat("\n", 4096) + "🙂"
 	id := uuid.New()
 	stage(id, text, true)
 	first := due(1)
@@ -133,6 +133,26 @@ func TestDelivery(t *testing.T) {
 	rows, err = q.RecentMessages(ctx, db.RecentMessagesParams{DialogID: d.ID, Through: 20})
 	if err != nil || len(rows) != 3 {
 		t.Fatal(len(rows), err)
+	}
+	for range 10 {
+		stage(uuid.New(), "retired", true)
+	}
+	d.Generation++
+	stage(uuid.New(), "current", true)
+	part := due(1)
+	if part.Body != "current" {
+		t.Fatal(part)
+	}
+	worker, cancel := context.WithCancel(ctx)
+	defer cancel()
+	client.send = func(string, bool) (int64, error) { cancel(); return 15, nil }
+	if err := Dispatch(worker, pool, &client, part); err != nil {
+		t.Fatal(err)
+	}
+	due(0)
+	row, err := q.MessageByTelegramID(ctx, db.MessageByTelegramIDParams{DialogID: d.ID, TelegramMessageID: 15})
+	if err != nil || row.Body != "current" {
+		t.Fatal(row, err)
 	}
 }
 

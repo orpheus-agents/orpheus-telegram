@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -22,7 +23,7 @@ const maxAttempts = 3
 // first part is initially eligible. Split long text on Unicode boundaries
 // and send it as plain text to avoid breaking Markdown across messages.
 func Stage(ctx context.Context, q *db.Queries, d db.Dialog, kind string, id uuid.UUID, body string, final bool) error {
-	if id == uuid.Nil || body == "" {
+	if id == uuid.Nil || strings.TrimSpace(body) == "" {
 		return errors.New("missing delivery source or body")
 	}
 	text := []rune(body)
@@ -30,13 +31,16 @@ func Stage(ctx context.Context, q *db.Queries, d db.Dialog, kind string, id uuid
 	for len(text) > 0 {
 		n := min(len(text), 4096)
 		p.Body = string(text[:n])
+		text = text[n:]
+		if strings.TrimSpace(p.Body) == "" {
+			continue
+		}
 		count, err := q.StagePart(ctx, p)
 		if err != nil || count == 0 {
 			return err
 		}
 		p.Part++
 		p.RetryAt = nil
-		text = text[n:]
 	}
 	return nil
 }
@@ -67,6 +71,9 @@ func Dispatch(ctx context.Context, pool *pgxpool.Pool, client Sender, candidate 
 		return err
 	}
 	id, sendErr := client.Send(ctx, topic, attempt.Body, attempt.Rich)
+	// Commit the result even when shutdown races a successful send.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
 	return locked(ctx, pool, attempt, func(q *db.Queries, d db.Dialog, p db.Delivery) error {
 		if p.Attempts != attempt.Attempts || p.RetryAt == nil {
 			return nil
