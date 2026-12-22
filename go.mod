@@ -3,6 +3,7 @@ module github.com/orpheus-agents/orpheus-telegram
 go 1.27.0
 
 require (
+	github.com/abox-dev/sdk/packages/go-sdk v0.2.0
 	github.com/google/uuid v1.6.0
 	github.com/jackc/pgx/v5 v5.11.0
 	github.com/mymmrac/telego v1.14.0
@@ -14,6 +15,7 @@ require (
 )
 
 require (
+	connectrpc.com/connect v1.19.1 // indirect
 	github.com/apapsch/go-jsonmerge/v2 v2.0.0 // indirect
 	github.com/bytedance/gopkg v0.1.3 // indirect
 	github.com/bytedance/sonic v1.15.5 // indirect
@@ -37,4 +39,5 @@ require (
 	golang.org/x/arch v0.8.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/sys v0.50.0 // indirect
+	google.golang.org/protobuf v1.36.12 // indirect
 )
