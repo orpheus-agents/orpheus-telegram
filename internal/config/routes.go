@@ -20,8 +20,8 @@ type Routes struct {
 }
 
 type groupRoute struct {
-	workflow    string
-	users, bots []int64
+	workflow                 string
+	users, bots, contextBots []int64
 }
 
 func NewRoutes(botID int64, workflows []Workflow) (*Routes, error) {
@@ -51,7 +51,12 @@ func NewRoutes(botID int64, workflows []Workflow) (*Routes, error) {
 				return nil, fmt.Errorf("workflow %q: invalid trigger bot ID %d", w.ID, bot)
 			}
 		}
-		route := groupRoute{w.ID, slices.Clone(w.AllowedUserIDs), slices.Clone(w.TriggerBotIDs)}
+		for _, id := range w.ContextBotIDs {
+			if id <= 0 || id == botID || slices.Contains(w.TriggerBotIDs, id) {
+				return nil, fmt.Errorf("workflow %q: invalid or conflicting context bot ID %d", w.ID, id)
+			}
+		}
+		route := groupRoute{w.ID, slices.Clone(w.AllowedUserIDs), slices.Clone(w.TriggerBotIDs), slices.Clone(w.ContextBotIDs)}
 		for _, chat := range w.AllowedChatIDs {
 			if err := r.add(Topic{ChatID: chat}, route); err != nil {
 				return nil, err
@@ -107,11 +112,20 @@ func (r *Routes) Resolve(chatType string, topic Topic, sender Sender) (workflow 
 		if !ok {
 			route = r.groups[Topic{ChatID: topic.ChatID}]
 		}
-		if route.workflow == "" || !identified {
+		if sender.IsBot {
+			if !identified {
+				return "", false
+			}
+			if slices.Contains(route.bots, sender.ID) {
+				return route.workflow, true
+			}
+			if !slices.Contains(route.contextBots, sender.ID) {
+				return "", false
+			}
 			return route.workflow, false
 		}
-		if sender.IsBot {
-			return route.workflow, slices.Contains(route.bots, sender.ID)
+		if route.workflow == "" || !identified {
+			return route.workflow, false
 		}
 		return route.workflow, len(route.users) == 0 || slices.Contains(route.users, sender.ID)
 	default:

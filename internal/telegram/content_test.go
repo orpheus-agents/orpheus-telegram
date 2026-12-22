@@ -1,6 +1,7 @@
 package telegram
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/mymmrac/telego"
@@ -98,5 +99,36 @@ func TestKnownPhotoPreferred(t *testing.T) {
 	sizes := []telego.PhotoSize{{Width: 300, Height: 300}, {Width: 100, Height: 100, FileSize: 10}}
 	if photo(sizes, 25).FileSize != 10 || photo([]telego.PhotoSize{sizes[1], sizes[0]}, 25).FileSize != 10 {
 		t.Fatal("skipped known size")
+	}
+}
+
+func TestQuoteBoundary(t *testing.T) {
+	r := router(t)
+	m := message("question")
+	q := message("")
+	q.Caption = "caption"
+	q.Document = &telego.Document{FileName: "notes.txt", FileID: "secret"}
+	q.ReplyToMessage = message("nested")
+	m.ReplyToMessage = q
+	if d := r.Decide(m, false); d.Quote == nil || d.Quote.Text != "caption" || d.Quote.Name != "notes.txt" || d.Quote.Media != "document" {
+		t.Fatal(d)
+	}
+	q.Caption = strings.Repeat("🙂", 1100)
+	if got := r.Decide(m, false).Quote.Text; len([]rune(got)) != 1024 || !strings.HasSuffix(got, "…") {
+		t.Fatal(got)
+	}
+	q.Chat.ID = -2
+	if r.Decide(m, false).Quote != nil {
+		t.Fatal("cross chat")
+	}
+	q.Chat = m.Chat
+	q.IsTopicMessage, q.MessageThreadID = true, 3
+	if r.Decide(m, false).Quote != nil {
+		t.Fatal("cross topic")
+	}
+	q.IsTopicMessage = false
+	q.From = &telego.User{ID: 42, IsBot: true}
+	if r.Decide(m, false).Quote != nil {
+		t.Fatal("unknown bot")
 	}
 }

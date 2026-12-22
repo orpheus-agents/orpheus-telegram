@@ -81,14 +81,16 @@ func TestPageTransaction(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	next(telego.Update{EditedMessage: msg(3, 7, 2, "edited\x00")})
+	edited := msg(3, 7, 2, "edited\x00")
+	edited.ReplyToMessage = msg(2, 8, 2, "quoted\x00")
+	next(telego.Update{EditedMessage: edited})
 	q := db.New(pool)
 	row, err := q.LockDialog(ctx, db.LockDialogParams{BotID: 99, ChatID: -1, TopicID: 2, Workflow: "ops"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	m, err := q.MessageByTelegramID(ctx, db.MessageByTelegramIDParams{DialogID: row.ID, TelegramMessageID: 3})
-	if err != nil || m.Body != "edited�" {
+	if err != nil || m.Body != "edited�" || !strings.Contains(string(m.ReplyContext), "quoted�") || strings.Contains(string(m.ReplyContext), "bot_id") {
 		t.Fatal(m, err)
 	}
 	next(telego.Update{Message: msg(5, 8, 2, "/new")})
@@ -195,4 +197,11 @@ func TestWorkflowHistoryBudget(t *testing.T) {
 		t.Fatal(count, err)
 	}
 
+}
+
+func TestQuotedBotIdentity(t *testing.T) {
+	v, err := incoming(&telego.Message{MessageID: 2, Text: "question"}, telegram.Decision{Quote: &telegram.Quote{BotID: 55, Text: "earlier"}}, config.Files{})
+	if err != nil || !strings.Contains(string(v.ReplyContext), `"bot_id":55`) {
+		t.Fatal(string(v.ReplyContext), err)
+	}
 }

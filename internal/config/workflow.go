@@ -27,6 +27,7 @@ type Workflow struct {
 	AllowedUserIDs       []int64       `yaml:"allowed_user_ids"`
 	AllowedChatIDs       []int64       `yaml:"allowed_chat_ids"`
 	AllowedTopics        []Topic       `yaml:"allowed_topics"`
+	ContextBotIDs        []int64       `yaml:"context_bot_ids"`
 	TriggerBotIDs        []int64       `yaml:"trigger_bot_ids"`
 	StartOnMention       bool          `yaml:"start_on_mention"`
 	TriggerNames         []string      `yaml:"trigger_names"`

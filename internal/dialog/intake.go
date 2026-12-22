@@ -220,6 +220,12 @@ func incoming(m *telego.Message, d telegram.Decision, limits config.Files) (db.I
 		v.MediaGroupID = &m.MediaGroupID
 	}
 	var err error
+	if d.Quote != nil {
+		v.ReplyContext, err = json.Marshal(d.Quote)
+		if err != nil {
+			return v, err
+		}
+	}
 	if c.Origin != nil {
 		v.ForwardOrigin, err = json.Marshal(c.Origin)
 		if err != nil {

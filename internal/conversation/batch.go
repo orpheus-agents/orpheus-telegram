@@ -88,7 +88,7 @@ func cost(m db.Message) int64 {
 	if m.Excluded {
 		return 0
 	}
-	return int64(32 + len(m.AuthorName) + len(m.Body) + len(m.ForwardOrigin) + len(m.Attachments))
+	return int64(32 + len(m.AuthorName) + len(m.Body) + len(m.ForwardOrigin) + len(m.ReplyContext) + len(m.Attachments))
 }
 
 // Render labels historical turns as data and preserves sender attribution.
@@ -101,6 +101,7 @@ func Render(rows []db.Message, b Batch, clarify bool, files map[int64]string) ([
 		Author  string         `json:"author"`
 		Sender  *int64         `json:"sender_id,omitempty"`
 		ReplyTo *int64         `json:"reply_to,omitempty"`
+		Quote   jsontext.Value `json:"reply_context,omitempty"`
 		Origin  jsontext.Value `json:"forwarded_from,omitempty"`
 		Text    string         `json:"text"`
 		Album   *string        `json:"album,omitempty"`
@@ -117,7 +118,7 @@ func Render(rows []db.Message, b Batch, clarify bool, files map[int64]string) ([
 		case m.IsTrigger:
 			role = "previous_request"
 		}
-		turns = append(turns, turn{role, m.TelegramMessageID, m.AuthorName, m.AuthorID, m.ReplyTo, m.ForwardOrigin, m.Body, m.MediaGroupID, files[m.TelegramMessageID]})
+		turns = append(turns, turn{role, m.TelegramMessageID, m.AuthorName, m.AuthorID, m.ReplyTo, m.ReplyContext, m.ForwardOrigin, m.Body, m.MediaGroupID, files[m.TelegramMessageID]})
 	}
 	if clarify {
 		value, err := json.Marshal(turns)

@@ -11,7 +11,7 @@ import (
 )
 
 const history = `-- name: History :many
-SELECT dialog_id, seq, part, telegram_message_id, sent_at, author_id, author_name, is_bot, outgoing, body, reply_to, forward_origin, attachments, media_group_id, is_trigger, tags, ready_at, excluded, clarification FROM messages WHERE dialog_id = $1 AND seq <= $2
+SELECT dialog_id, seq, part, telegram_message_id, sent_at, author_id, author_name, is_bot, outgoing, body, reply_to, forward_origin, attachments, media_group_id, is_trigger, tags, ready_at, excluded, clarification, reply_context FROM messages WHERE dialog_id = $1 AND seq <= $2
 ORDER BY seq DESC, part DESC LIMIT 256
 `
 
@@ -49,6 +49,7 @@ func (q *Queries) History(ctx context.Context, arg HistoryParams) ([]Message, er
 			&i.ReadyAt,
 			&i.Excluded,
 			&i.Clarification,
+			&i.ReplyContext,
 		); err != nil {
 			return nil, err
 		}

@@ -9,6 +9,22 @@ import (
 	"context"
 )
 
+const demoteBotTrigger = `-- name: DemoteBotTrigger :exec
+UPDATE messages SET is_trigger = false, tags = '{}'
+WHERE dialog_id = $1 AND seq = $2 AND author_id = $3 AND is_bot AND NOT outgoing
+`
+
+type DemoteBotTriggerParams struct {
+	DialogID int64
+	Seq      int64
+	AuthorID *int64
+}
+
+func (q *Queries) DemoteBotTrigger(ctx context.Context, arg DemoteBotTriggerParams) error {
+	_, err := q.db.Exec(ctx, demoteBotTrigger, arg.DialogID, arg.Seq, arg.AuthorID)
+	return err
+}
+
 const excludeRequests = `-- name: ExcludeRequests :exec
 UPDATE messages AS m SET excluded = true, is_trigger = false
 WHERE m.dialog_id = $1 AND m.seq IN (

@@ -70,7 +70,7 @@ func TestRender(t *testing.T) {
 		{Seq: 1, TelegramMessageID: 10, IsTrigger: true, Body: "old"},
 		{Seq: 2, TelegramMessageID: 12, Outgoing: true, Body: "answer"},
 		{Seq: 3, TelegramMessageID: 13, Body: "discussion", ForwardOrigin: []byte(`{"Name":"Other"}`)},
-		{Seq: 4, TelegramMessageID: 14, IsTrigger: true, AuthorName: "Bob", AuthorID: new(int64(42)), ReplyTo: new(int64(12)), Body: "new"},
+		{Seq: 4, TelegramMessageID: 14, IsTrigger: true, AuthorName: "Bob", AuthorID: new(int64(42)), ReplyTo: new(int64(12)), ReplyContext: []byte(`{"text":"quote"}`), Body: "new"},
 	}
 	b := Batch{First: 4, Through: 4}
 	messages, err := Render(rows, b, false, map[int64]string{14: "report.pdf"})
@@ -82,7 +82,7 @@ func TestRender(t *testing.T) {
 			t.Fatal(messages[i])
 		}
 	}
-	if !strings.Contains(messages[2], `"forwarded_from":{"Name":"Other"}`) || !strings.Contains(messages[3], `"reply_to":12`) || !strings.Contains(messages[3], "report.pdf") {
+	if !strings.Contains(messages[2], `"forwarded_from":{"Name":"Other"}`) || !strings.Contains(messages[3], `"reply_to":12`) || !strings.Contains(messages[3], "report.pdf") || !strings.Contains(messages[3], `"reply_context":{"text":"quote"}`) {
 		t.Fatal(messages)
 	}
 	clarification, err := Render(rows[2:], b, true, nil)

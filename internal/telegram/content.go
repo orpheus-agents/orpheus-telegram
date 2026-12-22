@@ -101,3 +101,46 @@ func (f File) Limit(limits config.Files) int64 {
 	}
 	return limits.MaxFileBytes
 }
+
+// Quote contains data from one visible reply, never a second request or a download.
+type Quote struct {
+	BotID  int64  `json:"bot_id,omitzero"`
+	Author string `json:"author"`
+	Text   string `json:"text,omitempty"`
+	Media  string `json:"media,omitempty"`
+	Name   string `json:"name,omitempty"`
+}
+
+func (r *Router) quote(m *telego.Message, topic config.Topic) *Quote {
+	if m == nil || m.MessageID <= 0 || m.ForumTopicCreated != nil {
+		return nil
+	}
+	if dest, ok := messageTopic(m); !ok || dest != topic {
+		return nil
+	}
+	if m.SenderChat == nil && m.From != nil && m.From.IsBot && m.From.ID != r.bot.ID {
+		if flow, _ := r.routes.Resolve(m.Chat.Type, topic, config.Sender{ID: m.From.ID, IsBot: true}); flow == "" {
+			return nil
+		}
+	}
+	c := Extract(m, config.Files{})
+	clip := func(v string, n int) string {
+		chars := []rune(strings.ReplaceAll(v, "\x00", "�"))
+		if len(chars) > n {
+			return string(chars[:n-1]) + "…"
+		}
+		return string(chars)
+	}
+	q := Quote{Author: clip(c.Author, 128), Text: clip(c.Text, 1024)}
+	if m.SenderChat == nil && m.From != nil && m.From.IsBot {
+		q.BotID = m.From.ID
+	}
+	if c.File != nil {
+		q.Media = c.File.Kind
+		q.Name = clip(c.File.Name, 128)
+	}
+	if q.Text == "" && q.Media == "" {
+		return nil
+	}
+	return &q
+}
