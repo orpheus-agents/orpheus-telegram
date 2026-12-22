@@ -7,8 +7,8 @@ database. You can run `make fix gofix` to format Go files and apply Go fixes.
 The checks validate the module, linter configuration and Dockerfile, scan for
 vulnerabilities, and test package detection. When `go list ./...` finds packages
 in the Linux container, the checks also run Go fix diagnostics, vet, linters,
-dead code analysis, tests with and without the race detector, govulncheck and
-a build.
+tests with and without the race detector, govulncheck and a build. Dead code
+analysis also requires a command or a test binary as an entry point.
 
 Run Make as a non-root user. On Linux the tools use your UID and primary GID.
 On other systems both default to 1000. Each Compose project keeps separate Go
