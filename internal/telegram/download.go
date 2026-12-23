@@ -17,7 +17,7 @@ var (
 	ErrUnavailable = errors.New("file unavailable")
 )
 
-// Download fetches a single active-run attachment for import via AgentBox.
+// Download fetches a bounded Telegram file for import or transcription.
 // Never forward a token-bearing URL or a raw transport error to the sandbox.
 func (c *Client) Download(ctx context.Context, id string, size, limit int64) ([]byte, error) {
 	limit = min(limit, 20<<20)
