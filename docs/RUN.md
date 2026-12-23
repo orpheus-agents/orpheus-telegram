@@ -85,16 +85,21 @@ acknowledgment can cause duplicate output. Retry attempts are bounded.
 
 ## Docker
 
-Use the versioned image from [Docker Hub](https://hub.docker.com/r/retailcrm/orpheus-telegram)
-or build it locally with `make image`. The process runs as UID 65532.
+Choose a published [Docker Hub tag](https://hub.docker.com/r/retailcrm/orpheus-telegram/tags)
+and set `image=retailcrm/orpheus-telegram:<tag>` with the numeric tag (omit
+the leading `v`). To test the current checkout, build the image locally.
+
+```sh
+make image
+image=orpheus-telegram:local
+```
+
+The process runs as UID 65532.
 Mount a readable workflow directory at `/app/workflows`. Put your settings
 in a private env file and set `WORKFLOWS_DIR=/app/workflows`. Configure
 database and Orpheus hosts that the container can reach.
 
 ```sh
-image=retailcrm/orpheus-telegram:0.2.2
-# After make image, use the local build instead
-# image=orpheus-telegram:local
 docker run --rm --env-file .env "$image" migrate up
 docker run --rm --env-file .env -v "$PWD/workflows.local:/app/workflows:ro" "$image" validate
 docker run --rm --stop-timeout 10 --env-file .env -v "$PWD/workflows.local:/app/workflows:ro" "$image" serve
