@@ -197,8 +197,10 @@ func TestStopAcknowledgedOnce(t *testing.T) {
 			if _, err := s.Stop(ctx, q, first == "reset", time.Now()); err != nil || s.Cancel == nil {
 				t.Fatal(err)
 			}
-			if first == "response" && !s.FinishCancellation(*s.Cancel, nil, api.RunStatusCancelled) {
-				t.Fatal("stop response ignored")
+			if first == "response" {
+				if err := s.finishCancellation(ctx, q, c, *s.Cancel, nil, &api.Run{ID: rid, Status: api.RunStatusCancelled, StopReason: new(api.UserRequest)}); err != nil {
+					t.Fatal(err)
+				}
 			}
 			for _, ev := range []orpheus.Event{
 				{ID: "1", Run: &api.Run{ID: rid, Status: api.RunStatusCancelling}},

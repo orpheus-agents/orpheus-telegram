@@ -15,6 +15,12 @@ The connector does not need to store file bytes, bot tokens or Telegram
 download URLs. Rolling back the first migration drops the connector tables
 and their data.
 
+After `/stop`, either the event stream or a run lookup can deliver the terminal
+snapshot first. Both paths save usage and queue the final answer in the same
+transaction that clears cancellation. A status-only response triggers a lookup
+for a retained run. Only stream events advance the cursor. A late update cannot
+reactivate the run or repeat the command reply. A reset discards the old output.
+
 ## Test migrations
 
 Run `make test-integration` to start the disposable PostgreSQL service and

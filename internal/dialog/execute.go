@@ -171,15 +171,15 @@ func (x *Executor) step(ctx context.Context, id int64) (State, error) {
 		return x.verifyDelivery(ctx, s)
 	}
 	if s.Cancel != nil {
-		next, status, err := s.Cancel.Advance(ctx, x.Core)
+		next, run, err := s.Cancel.Advance(ctx, x.Core, s.Active())
 		if err != nil {
 			return s, err
 		}
 		return x.locked(ctx, id, func(q *db.Queries, current *State) error {
-			if current.FinishCancellation(*s.Cancel, next, status) {
+			if next == nil {
 				store.Wake(&current.Dialog, time.Now())
 			}
-			return nil
+			return current.finishCancellation(ctx, q, x.Catalog, *s.Cancel, next, run)
 		})
 	}
 	p := x.Policies[s.Workflow]

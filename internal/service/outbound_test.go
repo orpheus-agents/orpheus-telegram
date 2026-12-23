@@ -3,9 +3,11 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -563,5 +565,68 @@ func TestRevokedDelayedCommandDoesNotBlockAnswer(t *testing.T) {
 	tg.expect(t, "answer")
 	if heads, err := q.ReplyHeads(ctx); err != nil || len(heads) != 0 {
 		t.Fatal(heads, err)
+	}
+}
+
+func TestStopSnapshotBeforeStreamExit(t *testing.T) {
+	for _, first := range []string{"poll", "stream"} {
+		t.Run(first, func(t *testing.T) {
+			w, _, rows := fixture(t)
+			ctx := t.Context()
+			x := w.bots[9].executor
+			q := db.New(w.pool)
+			sid, rid, mid := uuid.New(), uuid.New(), uuid.New()
+			result := fmt.Sprintf(`{"id":"%s","session_id":"%s","status":"cancelled","stop_reason":"user_request","usage":{"total_tokens":42},"final_message":{"id":"%s","text":"done"}}`, rid, sid, mid)
+			srv := httptest.NewServer(http.HandlerFunc(func(out http.ResponseWriter, r *http.Request) {
+				switch {
+				case strings.HasSuffix(r.URL.Path, "/cancel"):
+					_, _ = fmt.Fprintf(out, `{"run_id":"%s","status":"cancelled"}`, rid)
+				case strings.HasSuffix(r.URL.Path, "/events/stream"):
+					out.Header().Set("Content-Type", "text/event-stream")
+					for i, body := range []string{fmt.Sprintf(`{"id":"%s","session_id":"%s","status":"cancelling"}`, rid, sid), result} {
+						_, _ = fmt.Fprintf(out, "id: %d\ndata: {\"id\":\"%d\",\"session_id\":\"%s\",\"type\":\"run.updated\",\"data\":%s}\n\n", i+1, i+1, sid, body)
+					}
+				default:
+					_, _ = io.WriteString(out, result)
+				}
+			}))
+			defer srv.Close()
+			var err error
+			x.Core, err = orpheus.New(srv.URL, "test")
+			if err != nil {
+				t.Fatal(err)
+			}
+			s := dialog.State{Dialog: rows[0], Session: dialog.Snapshot{ID: sid.String(), Latest: conversation.Run{ID: rid.String(), Status: "running"}}}
+			key, err := s.Stop(ctx, q, false, time.Now())
+			if err != nil || key != localize.Stopping {
+				t.Fatal(key, err)
+			}
+			if err := s.Save(ctx, q); err != nil {
+				t.Fatal(err)
+			}
+			pending, err := x.Step(ctx, s.ID)
+			if err != nil || !pending.Active() || pending.Cancel == nil {
+				t.Fatal(pending, err)
+			}
+			if first == "poll" {
+				if _, err := x.Step(ctx, s.ID); err != nil {
+					t.Fatal(err)
+				}
+			}
+			w.watch(ctx, ctx, s)
+			w.group.Wait()
+			row, err := q.LockDialogByID(ctx, s.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := dialog.Load(row)
+			if err != nil || got.Active() || got.Cancel != nil || got.Session.TotalTokens != 42 || !got.Session.Answered {
+				t.Fatal(got.Session, err)
+			}
+			parts, err := q.DueParts(ctx, 10)
+			if err != nil || len(parts) != 1 || !parts[0].IsFinal || parts[0].Body != "done" {
+				t.Fatal(parts, err)
+			}
+		})
 	}
 }
