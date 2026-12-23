@@ -18,6 +18,7 @@ import (
 	"github.com/orpheus-agents/orpheus-telegram/internal/dialog"
 	"github.com/orpheus-agents/orpheus-telegram/internal/localize"
 	"github.com/orpheus-agents/orpheus-telegram/internal/orpheus"
+	"github.com/orpheus-agents/orpheus-telegram/internal/store/db"
 	"github.com/orpheus-agents/orpheus-telegram/internal/telegram"
 	"github.com/orpheus-agents/orpheus-telegram/internal/testdb"
 	"github.com/orpheus-agents/orpheus-telegram/migrations"
@@ -206,5 +207,74 @@ func TestInterrupt(t *testing.T) {
 	w.interrupt(9, true)
 	if send.Err() == nil {
 		t.Fatal("reset left delivery in progress")
+	}
+}
+
+type recoveryFile struct{}
+
+func (recoveryFile) Download(context.Context, string, int64, int64) ([]byte, error) {
+	return []byte("audio"), nil
+}
+
+func TestWatchDuringVoiceRecovery(t *testing.T) {
+	w, _, rows := fixture(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	watching, recognizing := make(chan struct{}, 1), make(chan struct{}, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		if !strings.HasSuffix(r.URL.Path, "/events/stream") {
+			t.Error("wrong request")
+		}
+		watching <- struct{}{}
+		<-ctx.Done()
+	}))
+	defer server.Close()
+	defer cancel()
+	x := w.executor(9)
+	var err error
+	x.Core, err = orpheus.New(server.URL, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	flow := config.Workflow{ID: "ops", DirectMessages: true, AllowedUserIDs: []int64{7, 8}, Voice: config.Voice{Mode: "addressed", MaxDuration: time.Minute}, Files: config.Files{MaxFileBytes: 100}}
+	x.Policies = map[string]dialog.Policy{"ops": {Workflow: flow}}
+	flows := []config.Workflow{flow}
+	x.Routes, err = config.NewRoutes(9, flows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	router, err := telegram.NewRouter(telego.User{ID: 9}, flows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	x.Telegram = recoveryFile{}
+	x.Voice = &dialog.VoiceWorker{Router: router, Slots: make(chan struct{}, 1), Transcribe: func(ctx context.Context, _ []byte) (string, error) {
+		recognizing <- struct{}{}
+		<-ctx.Done()
+		return "", ctx.Err()
+	}}
+	q := db.New(w.pool)
+	s := dialog.State{Dialog: rows[0]}
+	s.LastSeq = 1
+	s.Session.ID = uuid.NewString()
+	s.Session.Latest.ID, s.Session.Latest.Status = uuid.NewString(), "running"
+	if err := s.Save(ctx, q); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := q.InsertMessage(ctx, db.InsertMessageParams{DialogID: s.ID, Seq: 1, Part: 1, TelegramMessageID: 1, AuthorID: new(int64(7)), SentAt: time.Now(), Tags: []string{}, PendingVoice: []byte(`{"FileID":"file","Seconds":10,"Addressed":true}`)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := dialog.Recover(ctx, w.pool, w.executor); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.schedule(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, ch := range []chan struct{}{recognizing, watching} {
+		select {
+		case <-ch:
+		case <-ctx.Done():
+			t.Fatal("stream blocked by recognition")
+		}
 	}
 }
