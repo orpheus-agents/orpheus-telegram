@@ -17,7 +17,7 @@ func TestCancelPaths(t *testing.T) {
 		name string
 		want []string
 	}{
-		{"immediate", []string{"POST"}},
+		{"immediate", []string{"POST", "GET"}},
 		{"known", []string{"POST", "GET"}},
 		{"missing", []string{"GET", "GET"}},
 		{"late", []string{"GET", "GET", "POST", "GET"}},
@@ -65,14 +65,17 @@ func TestCancelPaths(t *testing.T) {
 			if tc.name == "immediate" || tc.name == "known" || tc.name == "finalizing" {
 				c.Operation.SessionID, c.Operation.RunID = sid, rid
 			}
-			s := State{Cancel: c}
+			q, s, cat := queued(t)
+			s.Cancel = c
 			s.Session.Latest.ID = rid.String()
 			s.Session.Latest.Status = "running"
-			var terminalStatus api.RunStatus
+			var result *api.Run
 			for range 4 {
 				prior := *c
-				c, terminalStatus, err = c.Advance(t.Context(), client)
-				s.FinishCancellation(prior, c, terminalStatus)
+				c, result, err = c.Advance(t.Context(), client, true)
+				if err := s.finishCancellation(t.Context(), q, cat, prior, c, result); err != nil {
+					t.Fatal(err)
+				}
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -80,8 +83,8 @@ func TestCancelPaths(t *testing.T) {
 					break
 				}
 			}
-			if tc.name != "missing" && (s.Active() || terminalStatus != api.RunStatusCancelled) {
-				t.Fatal(s.Session.Latest, terminalStatus)
+			if tc.name != "missing" && (s.Active() || result == nil || result.Status != api.RunStatusCancelled) {
+				t.Fatal(s.Session.Latest, result)
 			}
 			var got []string
 			for len(calls) > 0 {

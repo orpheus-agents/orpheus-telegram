@@ -34,6 +34,11 @@ transferred follow-ups.
 
 ## Cancellation
 
+Telegram reports timeouts, external stop requests and token limits in the
+configured language. Other cancellations get a generic notice. The bot
+keeps any available answer. The replies to `/stop` and `/new` already
+acknowledge those commands, so the bot skips a second cancellation notice.
+
 Stop and reset drop queued work locally. Once submission starts, a known
 run can be cancelled directly. If its ID is unknown, the connector looks
 up the operation fingerprint after the POST ends. It repeats an empty
