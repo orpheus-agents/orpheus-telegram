@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/orpheus-agents/orpheus-telegram/internal/conversation"
+	"github.com/orpheus-agents/orpheus-telegram/internal/localize"
 	"github.com/orpheus-agents/orpheus-telegram/internal/orpheus"
 	"github.com/orpheus-agents/orpheus-telegram/internal/store/db"
 	api "github.com/orpheus-agents/orpheus/client"
@@ -128,5 +129,90 @@ func TestPendingCommentsExpire(t *testing.T) {
 		if parts, err := q.DueParts(ctx, 10); err != nil || len(parts) != 0 {
 			t.Fatal(parts, err)
 		}
+	}
+}
+
+func TestCancellationNotices(t *testing.T) {
+	for _, tc := range []struct {
+		name, lang string
+		reason     *api.RunStopReason
+		want       string
+	}{
+		{"timeout", "en", new(api.RunTimeout), "The run timed out."},
+		{"timeout_ru", "ru", new(api.RunTimeout), "Время на выполнение запроса истекло."},
+		{"request", "en", new(api.UserRequest), "The run was stopped on request."},
+		{"request_ru", "ru", new(api.UserRequest), "Выполнение остановлено по запросу."},
+		{"missing", "ru", nil, "Выполнение отменено."},
+		{"unknown", "en", new(api.RunStopReason("future")), "The run was cancelled."},
+		{"tokens", "en", new(api.TokenLimit), "The session reached its token limit. Your next request will start a new session."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			q, s, _ := queued(t)
+			p := testPolicy(t)
+			t.Setenv("TELEGRAM_LANGUAGE", tc.lang)
+			c, err := localize.Load()
+			if err != nil {
+				t.Fatal(err)
+			}
+			sid, rid := uuid.New(), uuid.New()
+			s.Session.Session = conversation.Session{ID: sid.String(), Latest: conversation.Run{ID: rid.String(), Status: "running"}}
+			run := &api.Run{ID: rid, Status: api.RunStatusCancelling, StopReason: tc.reason}
+			if err := s.Apply(ctx, q, p, c, sid.String(), orpheus.Event{ID: "1", Run: run}); err != nil {
+				t.Fatal(err)
+			}
+			if parts, err := q.DueParts(ctx, 10); err != nil || len(parts) != 0 {
+				t.Fatal(parts, err)
+			}
+			run.Status = api.RunStatusCancelled
+			for _, id := range []string{"2", "2", "3"} {
+				if err := s.Apply(ctx, q, p, c, sid.String(), orpheus.Event{ID: id, Run: run}); err != nil {
+					t.Fatal(err)
+				}
+				row, err := q.LockDialogByID(ctx, s.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				s, err = Load(row)
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			parts, err := q.DueParts(ctx, 10)
+			if err != nil || len(parts) != 1 || parts[0].Kind != "run_status" || parts[0].Body != tc.want || parts[0].RunID.Bytes != rid {
+				t.Fatal(parts, err)
+			}
+		})
+	}
+}
+
+func TestStopAcknowledgedOnce(t *testing.T) {
+	for _, first := range []string{"response", "event", "reset"} {
+		t.Run(first, func(t *testing.T) {
+			ctx := t.Context()
+			q, s, c := queued(t)
+			p := testPolicy(t)
+			sid, rid := uuid.New(), uuid.New()
+			s.Session.Session = conversation.Session{ID: sid.String(), Latest: conversation.Run{ID: rid.String(), Status: "running"}}
+			if _, err := s.Stop(ctx, q, first == "reset", time.Now()); err != nil || s.Cancel == nil {
+				t.Fatal(err)
+			}
+			if first == "response" && !s.FinishCancellation(*s.Cancel, nil, api.RunStatusCancelled) {
+				t.Fatal("stop response ignored")
+			}
+			for _, ev := range []orpheus.Event{
+				{ID: "1", Run: &api.Run{ID: rid, Status: api.RunStatusCancelling}},
+				{ID: "2", Run: &api.Run{ID: rid, Status: api.RunStatusCancelled, StopReason: new(api.UserRequest)}},
+				{ID: "3", Run: &api.Run{ID: rid, Status: api.RunStatusCancelled, StopReason: new(api.UserRequest)}},
+			} {
+				err := s.Apply(ctx, q, p, c, sid.String(), ev)
+				if first == "reset" && !errors.Is(err, ErrReconnect) || first != "reset" && err != nil {
+					t.Fatal(err)
+				}
+			}
+			if parts, err := q.DueParts(ctx, 10); err != nil || len(parts) != 0 || s.Active() {
+				t.Fatal(parts, err)
+			}
+		})
 	}
 }

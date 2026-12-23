@@ -82,6 +82,12 @@ func (s *State) Apply(ctx context.Context, q *db.Queries, p Policy, c *localize.
 }
 
 func (s *State) runEvent(ctx context.Context, q *db.Queries, c *localize.Catalog, r *api.Run) error {
+	// A /stop response can reach the dialog before older stream events.
+	// Keep the terminal state and avoid a second stop acknowledgement.
+	wasActive := s.Active()
+	if !wasActive && terminal(api.RunStatus(s.Session.Latest.Status)) && !terminal(r.Status) {
+		return nil
+	}
 	run := conversation.Run{ID: r.ID.String(), Status: string(r.Status)}
 	if r.StopReason != nil {
 		run.StopReason = string(*r.StopReason)
@@ -113,6 +119,15 @@ func (s *State) runEvent(ctx context.Context, q *db.Queries, c *localize.Catalog
 		key = localize.BudgetExceeded
 	case run.ErrorCode == "context_lost" || run.ErrorCode == "sandbox_lost":
 		key = localize.SessionLost
+	case r.Status == api.RunStatusCancelled && wasActive:
+		switch api.RunStopReason(run.StopReason) {
+		case api.RunTimeout:
+			key = localize.RunTimeout
+		case api.UserRequest:
+			key = localize.RunStopped
+		default:
+			key = localize.RunCancelled
+		}
 	case r.Status == api.RunStatusFailed && !s.Session.Answered:
 		key = localize.RunFailed
 	}
