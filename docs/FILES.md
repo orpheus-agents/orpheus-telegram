@@ -23,3 +23,10 @@ For a clarification during a run, the connector can download a file for
 AgentBox import. It uses the same proxy and redirect policy as the bot.
 The download checks both advertised sizes and the actual response length.
 It buffers one file at a time, capped at 20 MiB and the remaining budget.
+
+## Voice processing budget
+
+A voice worker shares one two-minute deadline across the Telegram download
+and transcription. The client retries HTTP 429 once. It rejects a wait of
+two minutes or longer, or one that reaches the caller's deadline, with
+`ErrLimited`. It never replays a POST after an ambiguous network failure.

@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-const sample = "ID3\x04\x00\x00\x00\x00\x00\x00audio"
+const sample = "ID3\x04\x00\x00\x00\x00\x00\x03tag\xff\xfb\x90\x64audio"
 
 func fixture(t *testing.T, h http.HandlerFunc) *Client {
 	t.Helper()
@@ -30,7 +30,7 @@ func fixture(t *testing.T, h http.HandlerFunc) *Client {
 func TestUpload(t *testing.T) {
 	for name, audio := range map[string]string{
 		"voice.ogg": "OggS" + strings.Repeat("\x00", 22) + "\x01\x13OpusHead",
-		"voice.m4a": "\x00\x00\x00\x0cftypM4A ",
+		"voice.m4a": mp4("isom", "soun"),
 		"voice.mp3": sample,
 	} {
 		c := fixture(t, func(w http.ResponseWriter, r *http.Request) {
@@ -157,5 +157,31 @@ func TestTransport(t *testing.T) {
 		if u, err := proxy(nil); err != nil || u.String() != p {
 			t.Fatal(u, err)
 		}
+	}
+}
+
+func mp4(brand, handler string) string {
+	box := func(kind, data string) string { return "\x00\x00\x00" + string(rune(len(data)+8)) + kind + data }
+	return box("ftyp", brand) + box("moov", box("trak", box("mdia", box("hdlr", strings.Repeat("\x00", 8)+handler))))
+}
+
+func TestHeaderAndDeadline(t *testing.T) {
+	for _, v := range []string{sample[:13], sample[:13] + "\xff\xf1\x50\x80", mp4("isom", "vide"), mp4("M4A ", "soun")[:22]} {
+		if filename([]byte(v)) != "" {
+			t.Fatal("invalid voice accepted")
+		}
+	}
+	if filename([]byte(mp4("M4A ", "soun"))) != "voice.m4a" {
+		t.Fatal("M4A")
+	}
+	c := fixture(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Retry-After", "3600")
+		w.WriteHeader(429)
+	})
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	defer time.AfterFunc(3*time.Second, cancel).Stop()
+	if _, err := c.Transcribe(ctx, []byte(sample)); !errors.Is(err, ErrLimited) {
+		t.Fatal(err)
 	}
 }

@@ -4,9 +4,11 @@ package transcription
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/json/v2"
 	"errors"
 	"io"
+	"iter"
 	"mime/multipart"
 	"net/http"
 	"net/url"
@@ -58,12 +60,70 @@ func filename(b []byte) string {
 	switch {
 	case len(b) >= 28 && bytes.HasPrefix(b, []byte("OggS\x00")) && b[26] > 0 && len(b) >= 27+int(b[26]) && bytes.HasPrefix(b[27+int(b[26]):], []byte("OpusHead")):
 		return "voice.ogg"
-	case len(b) >= 12 && string(b[4:12]) == "ftypM4A ":
+	case len(b) >= 12 && string(b[4:8]) == "ftyp" && audioTrack(b):
 		return "voice.m4a"
-	case len(b) >= 10 && bytes.HasPrefix(b, []byte("ID3")), len(b) >= 4 && b[0] == 0xff && b[1]&0xe6 == 0xe2 && b[1]&0x18 != 0x08 && b[2]&0xf0 != 0xf0 && b[2]&12 != 12:
+	}
+	if len(b) >= 10 && bytes.HasPrefix(b, []byte("ID3")) {
+		// ID3v2 encodes the payload size in four seven-bit bytes.
+		n := 0
+		for _, v := range b[6:10] {
+			if v >= 128 {
+				return ""
+			}
+			n = n<<7 | int(v)
+		}
+		if b[3] == 4 && b[5]&16 != 0 {
+			n += 10
+		}
+		if 10+n > len(b) {
+			return ""
+		}
+		b = b[10+n:]
+	}
+	if len(b) >= 4 && b[0] == 0xff && b[1]&0xe6 == 0xe2 && b[1]&0x18 != 0x08 && b[2]&0xf0 != 0xf0 && b[2]&12 != 12 {
 		return "voice.mp3"
 	}
 	return ""
+}
+
+// Inspect the media handler, since M4A can use a generic ISO brand.
+func audioTrack(b []byte) bool {
+	for movie := range boxes(b, "moov") {
+		for track := range boxes(movie, "trak") {
+			for media := range boxes(track, "mdia") {
+				for h := range boxes(media, "hdlr") {
+					if len(h) >= 12 && string(h[8:12]) == "soun" {
+						return true
+					}
+				}
+			}
+		}
+	}
+	return false
+}
+
+func boxes(b []byte, kind string) iter.Seq[[]byte] {
+	return func(yield func([]byte) bool) {
+		for len(b) >= 8 {
+			size, header := int(binary.BigEndian.Uint32(b)), 8
+			switch size {
+			case 0:
+				size = len(b)
+			case 1:
+				if len(b) < 16 {
+					return
+				}
+				size, header = int(binary.BigEndian.Uint64(b[8:])), 16
+			}
+			if size < header || size > len(b) {
+				return
+			}
+			if string(b[4:8]) == kind && !yield(b[header:size]) {
+				return
+			}
+			b = b[size:]
+		}
+	}
 }
 
 // Transcribe shares the caller's deadline with the preceding download.
@@ -89,7 +149,7 @@ func (c *Client) Transcribe(ctx context.Context, audio []byte) (string, error) {
 		if ctx.Err() != nil {
 			return "", ctx.Err()
 		}
-		if attempt != 0 || !errors.Is(err, ErrLimited) {
+		if retry >= 2*time.Minute || attempt != 0 || !errors.Is(err, ErrLimited) {
 			return text, err
 		}
 		if deadline, ok := ctx.Deadline(); ok && retry >= time.Until(deadline) {
@@ -139,7 +199,9 @@ func (c *Client) send(ctx context.Context, body []byte, contentType string) (str
 }
 
 func retryDelay(value string) time.Duration {
-	if n, err := strconv.ParseUint(value, 10, 31); err == nil {
+	if n, err := strconv.ParseUint(value, 10, 31); errors.Is(err, strconv.ErrRange) {
+		return 2 * time.Minute
+	} else if err == nil {
 		return time.Duration(n) * time.Second
 	}
 	if date, err := http.ParseTime(value); err == nil {
