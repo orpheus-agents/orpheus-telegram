@@ -166,6 +166,7 @@ func (s State) fit(p Policy, action conversation.Operation, rows []db.Message, b
 	}
 	in := orpheus.Input{ExternalKey: fmt.Sprintf("%d/%s/%d/%d/%d", s.BotID, s.Workflow, s.ChatID, s.TopicID, s.Generation), Target: target, BeforeRun: sandbox.BeforeRun()}
 	if action != conversation.CreateSession {
+		in.Namespace = s.Session.Namespace
 		in.SessionID, err = uuid.Parse(s.Session.ID)
 		if err != nil {
 			return nil, err

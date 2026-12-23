@@ -25,7 +25,10 @@ func (c *Client) FindRun(ctx context.Context, op Operation) (*api.Run, error) {
 		return nil, errors.New("invalid run lookup")
 	}
 	key := op.Key.String()
-	res, err := c.api.ListAllRuns(ctx, &api.ListAllRunsParams{Namespace: new(namespace), ExternalKey: &op.ExternalKey, InputFingerprint: &key, Limit: new(2)})
+	// Operations and session snapshots persisted before workflow namespaces
+	// have no namespace field. Their sessions belong to the original namespace.
+	namespace := cmp.Or(op.Namespace, "telegram")
+	res, err := c.api.ListAllRuns(ctx, &api.ListAllRunsParams{Namespace: &namespace, ExternalKey: &op.ExternalKey, InputFingerprint: &key, Limit: new(2)})
 	if err != nil {
 		return nil, err
 	}

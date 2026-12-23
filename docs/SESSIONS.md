@@ -1,5 +1,12 @@
 # Session reuse
 
+New Orpheus sessions use `telegram/<workflow-id>`, for example
+`telegram/common`. The external key stays
+`<bot-id>/<workflow-id>/<chat-id>/<topic-id>/<generation>`.
+Existing sessions keep their original namespace, including `telegram`.
+Use both namespaces when searching across the upgrade. The connector
+stores the namespace for retries and cancellation, including after a restart.
+
 The first request selects a profile and sandbox template. A tag can
 override either the profile alone or both values.
 

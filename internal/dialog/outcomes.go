@@ -91,7 +91,7 @@ func (s *State) Accepted(ctx context.Context, q *db.Queries, key uuid.UUID, a ap
 			}
 		}
 		if sub.Operation.SessionID == uuid.Nil {
-			s.Session = Snapshot{ID: a.SessionID.String(), Revision: sub.Revision, AllowMultipleRuns: true, MaxTokens: sub.MaxTokens, Target: sub.Target}
+			s.Session = Snapshot{ID: a.SessionID.String(), Namespace: sub.Operation.Namespace, Revision: sub.Revision, AllowMultipleRuns: true, MaxTokens: sub.MaxTokens, Target: sub.Target}
 			s.EventCursor = nil
 		}
 		s.Session.Latest = conversation.Run{ID: a.RunID.String(), Status: "accepted"}
