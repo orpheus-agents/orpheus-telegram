@@ -237,7 +237,7 @@ func (r *Router) Decide(m *telego.Message, edited bool) Decision {
 	}
 	if d.Action == Collect || d.Action == Invoke {
 		d.Quote = r.quote(m.ReplyToMessage, d.Topic)
-		if t.voice.Enabled() && d.Action == Invoke && addressed && !d.Sender.IsBot && m.Text != "" && m.ForwardOrigin == nil && humanVoice(m.ReplyToMessage, topic) {
+		if t.voice.Enabled() && d.Action == Invoke && !d.Sender.IsBot && m.Text != "" && m.ForwardOrigin == nil && humanVoice(m.ReplyToMessage, topic) {
 			reply := m.ReplyToMessage
 			d.QuoteVoice, d.Addressed = true, true
 			d.Action, d.Reason = Collect, "voice_quote"

@@ -39,14 +39,23 @@ func (x *Executor) processVoice(ctx context.Context, s State, m db.Message) (Sta
 	result := db.FinishVoiceParams{DialogID: s.ID, Seq: m.Seq, PendingVoice: m.PendingVoice, Excluded: true}
 	var notice localize.Key
 	if selected && (!v.Quoted || allowed) {
-		// Never occupy a database connection or queue up workers behind a slow provider.
-		select {
-		case x.Voice.Slots <- struct{}{}:
-		default:
-			return s, nil
+		var text string
+		var err error
+		if v.Quoted && m.ReplyTo != nil {
+			text, err = db.New(x.DB).VoiceText(ctx, db.VoiceTextParams{DialogID: m.DialogID, TelegramMessageID: *m.ReplyTo})
+			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				return s, err
+			}
 		}
-		text, err := x.voiceText(ctx, m, v, w)
-		<-x.Voice.Slots
+		if text == "" {
+			select {
+			case x.Voice.Slots <- struct{}{}:
+			default:
+				return s, nil
+			}
+			text, err = x.recognize(ctx, v, w)
+			<-x.Voice.Slots
+		}
 		if ctx.Err() != nil {
 			return s, ctx.Err()
 		}
@@ -92,19 +101,6 @@ func (x *Executor) processVoice(ctx context.Context, s State, m db.Message) (Sta
 		}
 		return store.Prune(ctx, q, current.Dialog, w.InitialContextTokens, time.Now())
 	})
-}
-
-func (x *Executor) voiceText(ctx context.Context, m db.Message, v recording, w config.Workflow) (string, error) {
-	if v.Quoted && m.ReplyTo != nil {
-		text, err := db.New(x.DB).VoiceText(ctx, db.VoiceTextParams{DialogID: m.DialogID, TelegramMessageID: *m.ReplyTo})
-		if err == nil {
-			return text, nil
-		}
-		if !errors.Is(err, pgx.ErrNoRows) {
-			return "", err
-		}
-	}
-	return x.recognize(ctx, v, w)
 }
 
 func (x *Executor) recognize(ctx context.Context, v recording, w config.Workflow) (string, error) {

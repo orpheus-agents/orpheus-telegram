@@ -224,3 +224,18 @@ func TestVoiceQuoteAuthorization(t *testing.T) {
 		}
 	}
 }
+
+func TestVoiceQuoteEveryMessage(t *testing.T) {
+	x, _, _ := voiceFixture(t, "addressed")
+	w := x.Policies["ops"].Workflow
+	w.StartOnMention = false
+	r, err := telegram.NewRouter(telego.User{ID: 99, IsBot: true, Username: "OpsBot"}, []config.Workflow{w})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := voiceMessage(2, 7)
+	m.Voice, m.Text, m.ReplyToMessage = nil, "Summarize this", voiceMessage(1, 8)
+	if d := r.Decide(m, false); !d.QuoteVoice || !d.Addressed {
+		t.Fatal(d)
+	}
+}
