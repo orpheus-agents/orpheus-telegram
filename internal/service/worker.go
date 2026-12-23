@@ -155,6 +155,9 @@ func (w *workers) schedule(ctx context.Context) error {
 		return err
 	}
 	for _, row := range ready {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		op, stop := context.WithCancel(ctx)
 		_, busy := w.steps.LoadOrStore(row.ID, stop)
 		// Restore a disconnected stream even if a recording still owns the

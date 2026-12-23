@@ -18,6 +18,7 @@ import (
 )
 
 type VoiceWorker struct {
+	Shutdown   <-chan struct{}
 	Metrics    *telemetry.Metrics
 	Router     *telegram.Router
 	Slots      chan struct{}
@@ -30,6 +31,26 @@ type recording struct {
 	Seconds   int
 	Size      int64
 	Addressed bool
+}
+
+// Drain the in-flight provider call and its transaction together, within
+// the same five seconds as delivery receipts. Only a process shutdown gets
+// this grace period. Losing ownership or stopping a dialog cancels at once.
+func (v *VoiceWorker) workContext(parent context.Context) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithCancel(context.WithoutCancel(parent))
+	stop := context.AfterFunc(parent, func() {
+		select {
+		case <-v.Shutdown:
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(5 * time.Second):
+			}
+		default:
+		}
+		cancel()
+	})
+	return ctx, func() { stop(); cancel() }
 }
 
 func (x *Executor) processVoice(ctx context.Context, s State, m db.Message) (State, error) {
@@ -56,6 +77,13 @@ func (x *Executor) processVoice(ctx context.Context, s State, m db.Message) (Sta
 			default:
 				return s, nil
 			}
+			if ctx.Err() != nil {
+				<-x.Voice.Slots
+				return s, ctx.Err()
+			}
+			var cancel context.CancelFunc
+			ctx, cancel = x.Voice.workContext(ctx)
+			defer cancel()
 			text, err = x.recognize(ctx, v, w)
 			<-x.Voice.Slots
 		}

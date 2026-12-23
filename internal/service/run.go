@@ -18,6 +18,7 @@ import (
 
 // Run validates every bot and workflow before touching stored routes.
 func Run(ctx context.Context, p config.Process, catalog *localize.Catalog) error {
+	shutdown := ctx.Done() // Only the process signal, independent of lock loss and control commands.
 	sys := &system{metrics: telemetry.New()}
 	return sys.serve(ctx, p.Listen, func(ctx context.Context) error {
 		pool, err := pgxpool.New(ctx, p.DatabaseURL)
@@ -30,6 +31,11 @@ func Run(ctx context.Context, p config.Process, catalog *localize.Catalog) error
 			return err
 		}
 		w.system = sys
+		for _, b := range w.bots {
+			if v := b.executor.Voice; v != nil {
+				v.Shutdown = shutdown
+			}
+		}
 
 		return withOwnership(ctx, pool.Config().ConnConfig, w.run)
 	})

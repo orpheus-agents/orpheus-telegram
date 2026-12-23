@@ -210,3 +210,68 @@ func TestVoiceMetrics(t *testing.T) {
 	}
 	check("voice_audio_seconds_total 10", "transcription_requests_total 2", `voice_processing_seconds_count{result="success"} 1`, `voice_processing_seconds_count{result="cancelled"} 1`)
 }
+
+func TestVoiceShutdown(t *testing.T) {
+	for _, mode := range []string{"commit", "timeout", "lock lost", "interrupt"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx := t.Context()
+			x, in, d := voiceFixture(t, "allowed")
+			m := voiceMessage(1, 7)
+			acceptMessage(t, in, m)
+			id := voiceRow(t, x, m).ID
+			process, shutdown := context.WithCancel(ctx)
+			defer shutdown()
+			x.Voice.Shutdown = process.Done()
+			op, stop := context.WithCancelCause(process)
+			defer stop(nil)
+			x.Voice.Transcribe = func(work context.Context, _ []byte, _ func(bool)) (string, error) {
+				switch mode {
+				case "lock lost":
+					stop(errors.New("ownership lost"))
+				case "interrupt":
+					stop(nil)
+				default:
+					shutdown()
+				}
+				if mode == "commit" {
+					select {
+					case <-work.Done():
+						return "", work.Err()
+					case <-time.After(30 * time.Millisecond):
+						return "Орфей, привет", nil
+					}
+				}
+				select {
+				case <-work.Done():
+					return "", work.Err()
+				case <-time.After(7 * time.Second):
+					t.Fatal("shutdown exceeded grace")
+					return "", nil
+				}
+			}
+			start := time.Now()
+			_, err := x.Step(op, id)
+			elapsed := time.Since(start)
+			if mode == "commit" && err != nil || mode != "commit" && !errors.Is(err, context.Canceled) {
+				t.Fatal(err)
+			}
+			if mode == "timeout" && elapsed < 5*time.Second || mode != "timeout" && elapsed > 2*time.Second {
+				t.Fatal(elapsed)
+			}
+			if err := Recover(ctx, x.DB, func(int64) *Executor { return x }); err != nil {
+				t.Fatal(err)
+			}
+			row, err := db.New(x.DB).MessageByTelegramID(ctx, db.MessageByTelegramIDParams{DialogID: id, TelegramMessageID: 1})
+			if err != nil || row.Excluded || d.calls != 1 {
+				t.Fatal(err, row, d.calls)
+			}
+			if mode == "commit" {
+				if row.PendingVoice != nil || !row.IsTrigger || row.Body != "Орфей, привет" {
+					t.Fatal(row)
+				}
+			} else if row.PendingVoice == nil || row.IsTrigger {
+				t.Fatal("lost pending recording")
+			}
+		})
+	}
+}

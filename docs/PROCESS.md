@@ -95,8 +95,12 @@ and metrics. Bind to a local IP and TCP port, or use `:port` for all interfaces.
 The image runs `orpheus-telegram healthcheck` against local readiness.
 Probes make no dependency calls. Use a single replica with no overlap
 between deployments. On SIGTERM, readiness fails immediately. HTTP
-draining and delivery receipt commits run concurrently with five-second
-limits. Allow at least 10 seconds for both and process exit. Use
+draining, delivery receipt commits and active voice processing run
+concurrently with five-second shutdown limits. The connector stops polling
+and scheduling new work first. If a transcript cannot commit in time, the
+next process retries the pending recording. This can incur a second charge.
+Loss of the worker lock and dialog control commands cancel recognition
+immediately. Allow at least 10 seconds for both and process exit. Use
 `docker run --stop-timeout 10` or `docker stop -t 10`. The smoke test
 uses the same grace period. The CLI probes local addresses only and
 tries both IPv4 and IPv6 loopback for the default wildcard listener.
