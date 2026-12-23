@@ -75,3 +75,29 @@ func TestWindowStopsAtBatch(t *testing.T) {
 		t.Fatal(selected, err)
 	}
 }
+
+func TestVoiceBudget(t *testing.T) {
+	text := strings.Repeat("x", 1300)
+	quote := []byte(`{"media":"voice","text":"` + text + `"}`)
+	id := int64(1)
+	rows := []db.Message{
+		{Seq: 1, Part: 1, TelegramMessageID: id, VoiceSeconds: 10, Body: text},
+		{Seq: 2, Part: 1, TelegramMessageID: 2, IsTrigger: true, ReplyTo: &id, ReplyContext: quote},
+		{Seq: 3, Part: 1, TelegramMessageID: 3, IsTrigger: true, ReplyTo: &id, ReplyContext: quote},
+	}
+	b := Batch{First: 2, Through: 3}
+	for _, input := range [][]db.Message{rows, rows[1:]} {
+		w, err := Window(input, b, 600)
+		if err != nil || len(w) != len(input) {
+			t.Fatal(len(w), err)
+		}
+		docs, err := Render(w, b, false, nil)
+		if err != nil || strings.Count(strings.Join(docs, ""), text) != 1 {
+			t.Fatal(err)
+		}
+	}
+	rows[2].ReplyTo = new(int64(4))
+	if _, err := Window(rows, b, 600); !errors.Is(err, ErrOversize) {
+		t.Fatal(err)
+	}
+}

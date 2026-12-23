@@ -157,3 +157,85 @@ func TestVoiceCaptionTag(t *testing.T) {
 		t.Fatal(b, err)
 	}
 }
+
+func TestVoiceQuote(t *testing.T) {
+	for _, mode := range []string{"addressed", "all"} {
+		x, in, d := voiceFixture(t, mode)
+		ctx := t.Context()
+		orig := voiceMessage(1, 8)
+		orig.From.FirstName = "Colleague"
+		acceptMessage(t, in, orig)
+		question := voiceMessage(2, 7)
+		question.Voice, question.Text, question.ReplyToMessage = nil, "Орфей, разберись", orig
+		acceptMessage(t, in, question)
+		text := strings.Repeat("x", 1300) + " /new #fast"
+		x.Voice.Transcribe = func(context.Context, []byte) (string, error) { return text, nil }
+		row := voiceRow(t, x, question)
+		if mode == "all" {
+			if _, err := x.Step(ctx, row.ID); err != nil {
+				t.Fatal(err)
+			}
+		}
+		s, err := x.Step(ctx, row.ID)
+		if err != nil || d.calls != 1 {
+			t.Fatal(err, d.calls)
+		}
+		q := db.New(x.DB)
+		p := x.Policies["ops"]
+		if _, err = s.Plan(ctx, q, p, time.Now()); err != nil || s.Submit == nil {
+			t.Fatal(err)
+		}
+		body := string(s.Submit.Operation.Body)
+		if strings.Count(body, text) != 1 || !strings.Contains(body, "Colleague") || !strings.Contains(body, "sender_id: 8") || !strings.Contains(body, "sender_id: 7") || !strings.Contains(body, question.Text) {
+			t.Fatal(mode)
+		}
+		s.Submit = nil
+		p.Workflow.InitialContextTokens = 96
+		if _, err = s.Plan(ctx, q, p, time.Now()); err == nil || s.Submit != nil {
+			t.Fatal("dropped mandatory voice")
+		}
+	}
+}
+
+func TestVoiceQuoteAuthorization(t *testing.T) {
+	_, in, _ := voiceFixture(t, "addressed")
+	for _, name := range []string{"other topic", "bot", "anonymous", "unauthorized", "ordinary reply", "nested"} {
+		m := voiceMessage(2, 7)
+		m.Voice, m.Text = nil, "Орфей, разбери"
+		reply := voiceMessage(1, 8)
+		m.ReplyToMessage = reply
+		switch name {
+		case "other topic":
+			reply.IsTopicMessage, reply.MessageThreadID = true, 3
+		case "bot":
+			reply.From.IsBot = true
+		case "anonymous":
+			reply.SenderChat = &telego.Chat{ID: -2}
+		case "unauthorized":
+			m.From.ID = 8
+		case "ordinary reply":
+			m.Text = "хорошо"
+		case "nested":
+			reply.Voice = nil
+			reply.ReplyToMessage = voiceMessage(3, 8)
+		}
+		if in.Router().Decide(m, false).QuoteVoice {
+			t.Error(name)
+		}
+	}
+}
+
+func TestVoiceQuoteEveryMessage(t *testing.T) {
+	x, _, _ := voiceFixture(t, "addressed")
+	w := x.Policies["ops"].Workflow
+	w.StartOnMention = false
+	r, err := telegram.NewRouter(telego.User{ID: 99, IsBot: true, Username: "OpsBot"}, []config.Workflow{w})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := voiceMessage(2, 7)
+	m.Voice, m.Text, m.ReplyToMessage = nil, "Summarize this", voiceMessage(1, 8)
+	if d := r.Decide(m, false); !d.QuoteVoice || !d.Addressed {
+		t.Fatal(d)
+	}
+}

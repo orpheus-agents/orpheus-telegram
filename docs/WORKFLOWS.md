@@ -92,7 +92,7 @@ voice:
 | `voice.mode` | Recordings selected for transcription |
 | --- | --- |
 | `disabled` (default) | None |
-| `addressed` | Authorized direct messages, explicit group requests |
+| `addressed` | Authorized direct messages, explicit group requests and recordings requested by [text reply](ROUTING.md) |
 | `allowed` | Also group recordings from people in `allowed_user_ids`. Group routes require a nonempty list |
 | `all` | Also every other identified human speaker in the routed group or topic |
 

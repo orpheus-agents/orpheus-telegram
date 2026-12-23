@@ -28,6 +28,12 @@ type header struct {
 // During a run Orpheus delivers each input independently, so a clarification
 // and its context need one document and one delivery receipt.
 func Render(rows []db.Message, b Batch, clarify bool, files map[int64]string) ([]string, error) {
+	voices := map[int64]bool{}
+	for _, m := range rows {
+		if m.VoiceSeconds > 0 {
+			voices[m.TelegramMessageID] = true
+		}
+	}
 	headers := make([]header, len(rows))
 	for i, m := range rows {
 		h := &headers[i]
@@ -50,6 +56,12 @@ func Render(rows []db.Message, b Batch, clarify bool, files map[int64]string) ([
 			if err := json.Unmarshal(m.ReplyContext, &h.Quote); err != nil {
 				return nil, err
 			}
+		}
+		if h.Quote != nil && h.Quote.Media == "voice" && h.ReplyTo != nil {
+			if voices[*h.ReplyTo] {
+				h.Quote = nil
+			}
+			voices[*h.ReplyTo] = true
 		}
 		if len(m.ForwardOrigin) != 0 {
 			if err := json.Unmarshal(m.ForwardOrigin, &h.Origin); err != nil {

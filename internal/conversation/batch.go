@@ -1,6 +1,7 @@
 package conversation
 
 import (
+	"encoding/json/v2"
 	"errors"
 	"time"
 
@@ -58,6 +59,7 @@ func Window(rows []db.Message, b Batch, tokens int) ([]db.Message, error) {
 		rows = rows[:len(rows)-1]
 	}
 	budget := int64(min(tokens, 1<<30)) * 3
+	quotes := map[int64]int{}
 	start := len(rows)
 	for start > 0 {
 		i := start - 1
@@ -68,7 +70,7 @@ func Window(rows []db.Message, b Batch, tokens int) ([]db.Message, error) {
 			break
 		}
 		for _, m := range rows[i:start] {
-			budget -= cost(m)
+			budget -= cost(m, quotes)
 		}
 		if budget < 0 {
 			break
@@ -82,9 +84,24 @@ func Window(rows []db.Message, b Batch, tokens int) ([]db.Message, error) {
 	return selected, nil
 }
 
-func cost(m db.Message) int64 {
+func cost(m db.Message, quotes map[int64]int) int64 {
 	if m.Excluded {
 		return 0
 	}
-	return int64(32 + len(m.AuthorName) + len(m.Body) + len(m.ForwardOrigin) + len(m.ReplyContext) + len(m.Attachments))
+	// We scan newest to oldest. Render keeps the earliest quote unless
+	// we can include the original recording itself.
+	extra := len(m.ReplyContext)
+	if m.VoiceSeconds > 0 {
+		extra -= quotes[m.TelegramMessageID]
+	}
+	if m.ReplyTo != nil && len(m.ReplyContext) > 0 {
+		var q struct {
+			Media string `json:"media"`
+		}
+		if json.Unmarshal(m.ReplyContext, &q) == nil && q.Media == "voice" {
+			extra -= quotes[*m.ReplyTo]
+			quotes[*m.ReplyTo] = len(m.ReplyContext)
+		}
+	}
+	return int64(32 + len(m.AuthorName) + len(m.Body) + len(m.ForwardOrigin) + extra + len(m.Attachments))
 }

@@ -77,3 +77,24 @@ func (q *Queries) FirstVoice(ctx context.Context, dialogID int64) (Message, erro
 	)
 	return i, err
 }
+
+const voiceText = `-- name: VoiceText :one
+SELECT body FROM messages m WHERE m.dialog_id=$1 AND m.telegram_message_id=$2
+ AND voice_seconds>0 AND NOT excluded
+UNION ALL
+SELECT (reply_context->>'text')::text FROM messages r WHERE r.dialog_id=$1 AND r.reply_to=$2
+ AND reply_context->>'media'='voice' AND reply_context->>'text' IS NOT NULL AND NOT excluded
+LIMIT 1
+`
+
+type VoiceTextParams struct {
+	DialogID          int64
+	TelegramMessageID int64
+}
+
+func (q *Queries) VoiceText(ctx context.Context, arg VoiceTextParams) (string, error) {
+	row := q.db.QueryRow(ctx, voiceText, arg.DialogID, arg.TelegramMessageID)
+	var body string
+	err := row.Scan(&body)
+	return body, err
+}

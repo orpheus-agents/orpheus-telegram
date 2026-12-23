@@ -137,6 +137,7 @@ func (s State) prepare(p Policy, action conversation.Operation, rows []db.Messag
 	allowedBot := func(id int64) bool {
 		return slices.Contains(p.Workflow.TriggerBotIDs, id) || slices.Contains(p.Workflow.ContextBotIDs, id)
 	}
+	var required map[int64]bool
 	for i := range rows {
 		m := &rows[i]
 		if m.IsBot && !m.Outgoing && (m.AuthorID == nil || !allowedBot(*m.AuthorID)) {
@@ -146,6 +147,12 @@ func (s State) prepare(p Policy, action conversation.Operation, rows []db.Messag
 			var quote telegram.Quote
 			if err := json.Unmarshal(m.ReplyContext, &quote); err != nil {
 				return nil, err
+			}
+			if quote.Media == "voice" {
+				if required == nil {
+					required = map[int64]bool{}
+				}
+				required[m.TelegramMessageID] = true
 			}
 			if quote.BotID != 0 && quote.BotID != s.BotID && !allowedBot(quote.BotID) {
 				m.ReplyContext = nil
@@ -160,7 +167,7 @@ func (s State) prepare(p Policy, action conversation.Operation, rows []db.Messag
 	}
 	removed := false
 	for i := range rows {
-		if len(rows[i].ReplyContext) > 0 {
+		if len(rows[i].ReplyContext) > 0 && !required[rows[i].TelegramMessageID] {
 			rows[i].ReplyContext = nil
 			removed = true
 		}
