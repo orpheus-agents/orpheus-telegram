@@ -21,6 +21,25 @@ then checks for [routing conflicts](ROUTING.md) across each bot's workflows.
 | `TELEGRAM_LANGUAGE` | [Connector messages](LANGUAGE.md) in English (`en`) or Russian (`ru`). Defaults to `en` |
 | `AGENTBOX_API_KEY`, `AGENTBOX_API_URL` | Optional [file import during a run](SANDBOX.md#files-sent-during-a-run) and SDK endpoint. Without a key, file requests wait for the next run |
 
+## Database ownership
+
+Use one database per connector and connect directly to PostgreSQL or use
+session pooling. Transaction pooling cannot hold the session lock. Budget
+one extra connection outside the application pool.
+
+Before recovering dialogs, the process takes a database-wide advisory lock.
+A replacement waits for the previous process to exit, retrying every second.
+While waiting, health returns 200 and readiness returns 503. The owner checks
+its connection every second with a two-second timeout. A failed check cancels
+the workers and stops the process. This cannot protect two deployments using
+the same token with different databases. Stop any older version without a
+lock before starting the first protected instance.
+
+The poller allows five seconds to read the cursor and thirty seconds to
+commit a page, including waiting for a pool connection. The Telegram long
+poll runs separately. After a database error, the poller reloads the committed
+cursor before requesting updates again.
+
 ## Logs and group migration
 
 Logs are JSON on stderr. Set `LOG_LEVEL=debug` to see skipped messages

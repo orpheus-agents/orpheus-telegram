@@ -24,15 +24,12 @@ func Run(ctx context.Context, p config.Process, catalog *localize.Catalog) error
 			return errors.New("invalid database configuration")
 		}
 		defer pool.Close()
-		if err := pool.Ping(ctx); err != nil {
-			return errors.New("cannot reach Telegram connector database")
-		}
 		w, err := prepare(ctx, p, catalog, pool)
 		if err != nil {
 			return err
 		}
 		w.system = sys
-		return w.run(ctx)
+		return withOwnership(ctx, pool.Config().ConnConfig, w.run)
 	})
 }
 
