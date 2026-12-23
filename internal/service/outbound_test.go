@@ -101,6 +101,21 @@ func fixture(t *testing.T) (*workers, *blockedBot, []db.Dialog) {
 	return w, tg, rows
 }
 
+func stageCommand(t *testing.T, w *workers, chat int64, body string) {
+	t.Helper()
+	n, err := db.New(w.pool).QueueReply(t.Context(), db.QueueReplyParams{BotID: 9, ChatID: chat, Body: body, SenderID: 7})
+	if err != nil || n != 1 {
+		t.Fatal(n, err)
+	}
+}
+
+func scheduleCommands(t *testing.T, ctx context.Context, w *workers) {
+	t.Helper()
+	if _, err := w.scheduleReplies(ctx, db.New(w.pool)); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestSeparateSendSlots(t *testing.T) {
 	w, tg, rows := fixture(t)
 	ctx := t.Context()
@@ -122,14 +137,25 @@ func TestSeparateSendSlots(t *testing.T) {
 		stage(rows[0], "more")
 	}
 	stage(rows[1], "other")
-	w.outbound.enqueue(ctx, 9, []dialog.Reply{{Topic: config.Topic{ChatID: 7}, Text: "limit"}})
+	stageCommand(t, w, 7, "limit")
 	schedule()
 	tg.expect(t, "other")
 	close(tg.release)
 	w.group.Wait()
 	start := time.Now()
-	w.scheduleReplies(ctx)
+	scheduleCommands(t, ctx, w)
 	tg.expect(t, "limit")
+	w.group.Wait()
+	// The retry delay survives a new scheduler.
+	restarted := &workers{pool: w.pool, bots: w.bots}
+	scheduleCommands(t, ctx, restarted)
+	restarted.group.Wait()
+	if tg.attempts.Load() != 1 {
+		t.Fatal("retried early")
+	}
+	time.Sleep(time.Second)
+	scheduleCommands(t, ctx, restarted)
+	restarted.group.Wait()
 	tg.expect(t, "limit")
 	if time.Since(start) < time.Second {
 		t.Fatal("ignored retry_after")
@@ -174,8 +200,8 @@ func TestBacklogDoesNotBlockReset(t *testing.T) {
 			reset <- id
 		}
 	}
-	w.outbound.enqueue(ctx, 9, []dialog.Reply{{Topic: config.Topic{ChatID: 7}, Text: "slow"}})
-	w.scheduleReplies(ctx)
+	stageCommand(t, w, 7, "slow")
+	scheduleCommands(t, ctx, w)
 	tg.expect(t, "slow")
 	w.group.Go(func() { _ = w.poll(ctx, 9, b) })
 	select {
@@ -297,14 +323,17 @@ func TestDropMigratedCommands(t *testing.T) {
 	w, tg, _ := fixture(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	slow := dialog.Reply{Topic: config.Topic{ChatID: -1}, Text: "slow"}
-	other := dialog.Reply{Topic: config.Topic{ChatID: -2}, Text: "other"}
-	w.outbound.enqueue(ctx, 9, []dialog.Reply{slow, slow})
-	w.scheduleReplies(ctx)
+	stageCommand(t, w, -1, "slow")
+	stageCommand(t, w, -1, "slow")
+	scheduleCommands(t, ctx, w)
 	tg.expect(t, "slow")
-	w.outbound.enqueue(ctx, 9, []dialog.Reply{other})
+	stageCommand(t, w, -2, "other")
+	q := db.New(w.pool)
+	if err := q.ClearReplies(ctx, db.ClearRepliesParams{BotID: 9, ChatID: -1}); err != nil {
+		t.Fatal(err)
+	}
 	w.outbound.drop(9, -1)
-	w.scheduleReplies(ctx)
+	scheduleCommands(t, ctx, w)
 	tg.expect(t, "other")
 	done := make(chan struct{})
 	go func() { w.group.Wait(); close(done) }()
@@ -313,7 +342,113 @@ func TestDropMigratedCommands(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("command send still in flight")
 	}
-	if len(w.outbound.replies) != 0 {
+	if rows, err := q.ReplyHeads(ctx); err != nil || len(rows) != 0 {
 		t.Fatal("stale commands")
+	}
+}
+
+func TestPublicReplySurvivesRestart(t *testing.T) {
+	w, tg, _ := fixture(t)
+	ctx := t.Context()
+	in, err := dialog.NewInbox(w.pool, telego.User{ID: 9, Username: "OpsBot"}, nil, w.bots[9].executor.Catalog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	page := []telego.Update{{UpdateID: 1, Message: &telego.Message{
+		MessageID: 1, Chat: telego.Chat{ID: 42, Type: "private"}, From: &telego.User{ID: 42}, Text: "/id",
+		Entities: []telego.MessageEntity{{Type: "bot_command", Length: 3}},
+	}}}
+	cursor := telegram.Cursor{Offset: 2, LastUpdate: time.Now()}
+	for range 2 {
+		if err := in.Accept(ctx, page, cursor); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var count int
+	if err := w.pool.QueryRow(ctx, "SELECT count(*) FROM dialogs WHERE chat_id=42").Scan(&count); err != nil || count != 0 {
+		t.Fatal("public dialog", count, err)
+	}
+	stageCommand(t, w, 42, "second")
+	q := db.New(w.pool)
+	heads, err := q.ReplyHeads(ctx)
+	if err != nil || len(heads) != 1 {
+		t.Fatal(heads, err)
+	}
+	// Simulate process death after the first claim, before a receipt.
+	if _, err := q.AttemptReply(ctx, db.AttemptReplyParams{ID: heads[0].ID}); err != nil {
+		t.Fatal(err)
+	}
+	restarted := &workers{pool: w.pool, bots: w.bots}
+	want, err := w.bots[9].executor.Catalog.Text(localize.ID, localize.Data{UserID: 42, ChatID: 42})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, text := range []string{want, "second"} {
+		scheduleCommands(t, ctx, restarted)
+		restarted.group.Wait()
+		tg.expect(t, text)
+	}
+	if heads, err := q.ReplyHeads(ctx); err != nil || len(heads) != 0 {
+		t.Fatal(heads, err)
+	}
+}
+
+func TestReplyCapacityAndRevocation(t *testing.T) {
+	w, tg, _ := fixture(t)
+	ctx := t.Context()
+	q := db.New(w.pool)
+	for i := range 128 {
+		stageCommand(t, w, int64(i+1), "ok")
+	}
+	for range 127 {
+		stageCommand(t, w, 1, "ok")
+	}
+	for _, chat := range []int64{1, 129} {
+		n, err := q.QueueReply(ctx, db.QueueReplyParams{BotID: 9, ChatID: chat, Body: "overflow"})
+		if err != nil || n != 0 {
+			t.Fatal(chat, n, err)
+		}
+	}
+	if err := q.DiscardOrphanReplies(ctx, []int64{10}); err != nil {
+		t.Fatal(err)
+	}
+	routes, err := config.NewRoutes(9, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.bots[9].executor.Routes = routes
+	n, err := q.QueueReply(ctx, db.QueueReplyParams{BotID: 9, ChatID: 8, SenderID: 8, Workflow: "gone", Body: "private status"})
+	if err != nil || n != 1 {
+		t.Fatal(n, err)
+	}
+	scheduleCommands(t, ctx, w)
+	w.group.Wait()
+	if heads, err := q.ReplyHeads(ctx); err != nil || len(heads) != 0 || len(tg.entered) > 0 {
+		t.Fatal(heads, err)
+	}
+}
+
+type wrongReply struct{ *blockedBot }
+
+func (b wrongReply) Send(context.Context, config.Topic, string, telegram.SendOptions) (int64, error) {
+	b.attempts.Add(1)
+	return 0, telegram.ErrWrongDestination
+}
+
+func TestNoRetryAfterWrongCommandDestination(t *testing.T) {
+	w, tg, _ := fixture(t)
+	b := w.bots[9]
+	b.client = wrongReply{tg}
+	w.bots[9] = b
+	stageCommand(t, w, 7, "wrong")
+	stageCommand(t, w, 8, "exhausted")
+	ctx := t.Context()
+	if _, err := w.pool.Exec(ctx, "UPDATE command_replies SET attempts=3 WHERE chat_id=8"); err != nil {
+		t.Fatal(err)
+	}
+	scheduleCommands(t, ctx, w)
+	w.group.Wait()
+	if heads, err := db.New(w.pool).ReplyHeads(ctx); err != nil || len(heads) != 0 || tg.attempts.Load() != 1 {
+		t.Fatal(heads, err, tg.attempts.Load())
 	}
 }

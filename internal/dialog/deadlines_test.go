@@ -52,7 +52,7 @@ func TestInboxDeadlines(t *testing.T) {
 	}
 	*probe = deadlineProbe{t: t, budget: 30 * time.Second}
 	page := []telego.Update{{UpdateID: 1}}
-	if _, err := in.Accept(t.Context(), page, telegram.Cursor{Offset: 2, LastUpdate: time.Now()}); err != nil || !probe.acquired || !probe.queried {
+	if err := in.Accept(t.Context(), page, telegram.Cursor{Offset: 2, LastUpdate: time.Now()}); err != nil || !probe.acquired || !probe.queried {
 		t.Fatal("page", err)
 	}
 }

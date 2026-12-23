@@ -20,12 +20,20 @@ Commands and queued deliveries share a single send slot per bot, chat
 and topic. A blocked send leaves other dialogs and long polling free.
 The scheduler scans past busy dialogs when a page fills up.
 
-Command effects commit before replying. Replies are best effort and stay
-in memory, including public `/id` responses. The queue holds up to 128
-replies per destination across 128 waiting destinations. Excess replies
-are dropped with a warning. A confirmed 429 waits for at least
-`retry_after`, with three attempts in total. Restarting loses unsent
-command replies. Agent answers use the durable PostgreSQL queue.
+Each accepted command queues its localized reply in the PostgreSQL
+transaction that commits its effects and the update cursor. Even public
+`/id` replies survive restarts without creating a dialog. Each bot keeps
+at most 128 pending replies per address across 128 addresses. At capacity,
+the connector logs a warning and drops excess replies without blocking
+the command or polling.
+
+Replies wait behind the oldest pending reply to the same address.
+On restart the sender rechecks access for restricted commands, discards
+replies for removed bots and respects stored retry delays. It records
+each attempt before sending, up to three attempts in total. Temporary
+errors use backoff and respect `retry_after`. If Telegram accepted a reply
+but the receipt was lost, retrying may duplicate the reply. The effect of
+the command is committed only once. Group migration clears old replies.
 
 ## Polling conflicts
 
