@@ -82,13 +82,22 @@ func (q *Queries) QueueStats(ctx context.Context) (QueueStatsRow, error) {
 }
 
 const ready = `-- name: Ready :many
-SELECT id, bot_id FROM dialogs WHERE next_action_at <= now()
+SELECT id, bot_id, chat_id, topic_id, generation, workflow, event_cursor,
+       CASE WHEN pending_operation IS NULL AND pending_cancel IS NULL
+            THEN session_state END::jsonb AS watch_state
+FROM dialogs WHERE next_action_at <= now()
 ORDER BY next_action_at, id LIMIT 64
 `
 
 type ReadyRow struct {
-	ID    int64
-	BotID int64
+	ID          int64
+	BotID       int64
+	ChatID      int64
+	TopicID     int64
+	Generation  int64
+	Workflow    string
+	EventCursor *string
+	WatchState  []byte
 }
 
 func (q *Queries) Ready(ctx context.Context) ([]ReadyRow, error) {
@@ -100,7 +109,16 @@ func (q *Queries) Ready(ctx context.Context) ([]ReadyRow, error) {
 	items := []ReadyRow{}
 	for rows.Next() {
 		var i ReadyRow
-		if err := rows.Scan(&i.ID, &i.BotID); err != nil {
+		if err := rows.Scan(
+			&i.ID,
+			&i.BotID,
+			&i.ChatID,
+			&i.TopicID,
+			&i.Generation,
+			&i.Workflow,
+			&i.EventCursor,
+			&i.WatchState,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

@@ -20,7 +20,8 @@ import (
 type State struct {
 	Display    conversation.Batch // Only returned to the worker on first admission.
 	StartedRun bool               // Set only by a new admission, never restored from storage.
-	verify     *followUp          // Derived from persisted clarification rows on each planning pass.
+	voice      *db.Message
+	verify     *followUp // Derived from persisted clarification rows on each planning pass.
 	db.Dialog
 	Session Snapshot
 	Submit  *Submission

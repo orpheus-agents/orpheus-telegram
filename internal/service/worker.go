@@ -155,7 +155,18 @@ func (w *workers) schedule(ctx context.Context) error {
 	}
 	for _, row := range ready {
 		op, stop := context.WithCancel(ctx)
-		if _, busy := w.steps.LoadOrStore(row.ID, stop); busy {
+		_, busy := w.steps.LoadOrStore(row.ID, stop)
+		// Restore a disconnected stream even if a recording still owns the
+		// input step. The event handler checks generation and run under lock.
+		if len(row.WatchState) > 0 {
+			if _, watching := w.streams.Load(row.ID); !watching {
+				s, e := dialog.Load(db.Dialog{ID: row.ID, BotID: row.BotID, ChatID: row.ChatID, TopicID: row.TopicID, Workflow: row.Workflow, Generation: row.Generation, SessionState: row.WatchState, EventCursor: row.EventCursor})
+				if _, ok := w.bots[row.BotID]; ok && e == nil && s.Active() {
+					w.watch(ctx, op, s)
+				}
+			}
+		}
+		if busy {
 			stop()
 			continue
 		}

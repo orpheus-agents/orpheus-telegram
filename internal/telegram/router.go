@@ -171,7 +171,7 @@ func (r *Router) Decide(m *telego.Message, edited bool) Decision {
 	}
 	t := r.triggers[workflow]
 	content := parseContent(text, entities, r.bot, t.names)
-	if content.command != "" && m.ForwardOrigin == nil {
+	if content.command != "" && m.ForwardOrigin == nil && (!edited || m.Voice == nil) {
 		if edited || d.Sender.IsBot || d.Sender.OnBehalfOfChat || d.Sender.ID <= 0 {
 			d.Reason = "command_sender"
 			return d
@@ -207,6 +207,9 @@ func (r *Router) Decide(m *telego.Message, edited bool) Decision {
 		d.Reason = "voice"
 		if selected, _ := r.VoiceAccess(workflow, topic, d.Sender, addressed); selected {
 			d.RecordVoice, d.Addressed = true, addressed
+			if m.ForwardOrigin == nil {
+				d.Tags = content.tags
+			}
 			d.Action, d.Reason = Collect, "voice_pending"
 		} else if edited && t.voice.Enabled() && allowed && !d.Sender.IsBot {
 			// An edited caption can withdraw an explicit address before dispatch.
@@ -234,7 +237,7 @@ func (r *Router) Decide(m *telego.Message, edited bool) Decision {
 	}
 	if d.Action == Collect || d.Action == Invoke {
 		d.Quote = r.quote(m.ReplyToMessage, d.Topic)
-		if t.voice.Enabled() && d.Action == Invoke && addressed && !d.Sender.IsBot && m.Text != "" && m.ForwardOrigin == nil && humanVoice(m.ReplyToMessage, topic) {
+		if t.voice.Enabled() && d.Action == Invoke && !d.Sender.IsBot && m.Text != "" && m.ForwardOrigin == nil && humanVoice(m.ReplyToMessage, topic) {
 			reply := m.ReplyToMessage
 			d.QuoteVoice, d.Addressed = true, true
 			d.Action, d.Reason = Collect, "voice_quote"

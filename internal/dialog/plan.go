@@ -50,6 +50,7 @@ func (s *State) Plan(ctx context.Context, q *db.Queries, p Policy, now time.Time
 	}
 	s.NextActionAt = nil
 	s.verify = nil
+	s.voice = nil
 	if b, err := s.transfer(ctx, q, p); err != nil || b.First != 0 {
 		return b, err
 	}
@@ -58,6 +59,20 @@ func (s *State) Plan(ctx context.Context, q *db.Queries, p Policy, now time.Time
 		return conversation.Batch{}, err
 	}
 	b := conversation.NextBatch(rows, p.Workflow.MessageBatchWindow)
+	// Resolve possible triggers inside the first request's window before
+	// freezing the text prefix, even if the cutoff passed during downtime.
+	window := p.Workflow.MessageBatchWindow
+	if s.LastSeq > s.ProcessedThrough && (b.First == 0 || window > 0) {
+		m, err := q.FirstVoice(ctx, s.ID)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return conversation.Batch{}, err
+		}
+		if err == nil && (b.First == 0 || !m.SentAt.After(rows[0].SentAt.Add(window))) {
+			s.voice = &m
+			store.Wake(&s.Dialog, now.Add(time.Second))
+			return conversation.Batch{}, nil
+		}
+	}
 	if b.First == 0 {
 		return b, nil
 	}
