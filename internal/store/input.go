@@ -26,8 +26,8 @@ func Record(ctx context.Context, q *db.Queries, d *db.Dialog, frozen int64, m db
 		if err != nil {
 			return err
 		}
-		count, err := q.EditMessage(ctx, db.EditMessageParams{DialogID: d.ID, TelegramMessageID: m.TelegramMessageID, Body: m.Body, ReplyTo: m.ReplyTo, ReplyContext: m.ReplyContext, Attachments: m.Attachments, IsTrigger: m.IsTrigger, Tags: m.Tags, ReadyAt: old.ReadyAt, FrozenThrough: frozen})
-		if err == nil && count != 0 && (old.IsTrigger || m.IsTrigger) {
+		count, err := q.EditMessage(ctx, db.EditMessageParams{DialogID: d.ID, TelegramMessageID: m.TelegramMessageID, Body: m.Body, PendingVoice: m.PendingVoice, ReplyTo: m.ReplyTo, ReplyContext: m.ReplyContext, Attachments: m.Attachments, IsTrigger: m.IsTrigger, Tags: m.Tags, ReadyAt: old.ReadyAt, FrozenThrough: frozen})
+		if err == nil && count != 0 && (old.IsTrigger || m.IsTrigger || old.PendingVoice != nil || m.PendingVoice != nil) {
 			Wake(d, now)
 		}
 		return err
@@ -50,7 +50,7 @@ func Record(ctx context.Context, q *db.Queries, d *db.Dialog, frozen int64, m db
 		return err
 	}
 	d.LastSeq = max(d.LastSeq, m.Seq)
-	if m.IsTrigger {
+	if m.IsTrigger || m.PendingVoice != nil {
 		Wake(d, now)
 	} else if m.ReadyAt != nil {
 		Wake(d, *m.ReadyAt)

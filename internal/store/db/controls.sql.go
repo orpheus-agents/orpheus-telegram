@@ -24,9 +24,9 @@ func (q *Queries) ClearDeliveries(ctx context.Context, arg ClearDeliveriesParams
 }
 
 const withdrawQueued = `-- name: WithdrawQueued :execrows
-UPDATE messages AS m SET excluded = true, is_trigger = false
+UPDATE messages AS m SET excluded = true, is_trigger = false, pending_voice = NULL
 WHERE m.dialog_id = $1 AND m.seq > $2 AND NOT m.outgoing
- AND m.seq IN (SELECT t.seq FROM messages t WHERE t.dialog_id = $1 AND t.seq > $2 AND t.is_trigger)
+ AND m.seq IN (SELECT t.seq FROM messages t WHERE t.dialog_id = $1 AND t.seq > $2 AND (t.is_trigger OR t.pending_voice IS NOT NULL))
 `
 
 type WithdrawQueuedParams struct {

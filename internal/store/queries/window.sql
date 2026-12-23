@@ -1,5 +1,7 @@
 -- name: TriggerPage :many
-SELECT * FROM messages WHERE dialog_id=$1 AND seq>sqlc.arg(processed_through)
+SELECT m.* FROM messages m WHERE m.dialog_id=$1 AND m.seq>sqlc.arg(processed_through)
+ AND seq < COALESCE((SELECT v.seq FROM messages v WHERE v.dialog_id=$1
+    AND v.pending_voice IS NOT NULL ORDER BY v.seq LIMIT 1), 9223372036854775807)
  AND is_trigger AND NOT excluded ORDER BY seq, part LIMIT 256;
 
 -- name: InputWindow :many

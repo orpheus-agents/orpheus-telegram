@@ -1,15 +1,15 @@
 -- name: InsertMessage :execrows
 INSERT INTO messages (dialog_id, seq, part, telegram_message_id, sent_at, author_id,
     author_name, is_bot, outgoing, body, reply_to, forward_origin, attachments,
-    media_group_id, is_trigger, tags, ready_at, reply_context)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
+    media_group_id, is_trigger, tags, ready_at, reply_context, pending_voice)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
 ON CONFLICT (dialog_id, telegram_message_id) DO NOTHING;
 
 -- name: MessageByTelegramID :one
 SELECT * FROM messages WHERE dialog_id = $1 AND telegram_message_id = $2;
 
 -- name: EditMessage :execrows
-UPDATE messages SET body = $3, attachments = $4, is_trigger = $5, tags = $6, ready_at = $7, reply_context = $8, reply_to = $9
+UPDATE messages SET body = $3, attachments = $4, is_trigger = $5, tags = $6, ready_at = $7, reply_context = $8, reply_to = $9, pending_voice = $10, voice_seconds = 0
 WHERE dialog_id = $1 AND telegram_message_id = $2 AND seq > sqlc.arg(frozen_through)
   AND NOT outgoing AND NOT excluded;
 

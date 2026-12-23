@@ -84,6 +84,8 @@ type Message struct {
 	Excluded          bool
 	Clarification     []byte
 	ReplyContext      []byte
+	PendingVoice      []byte
+	VoiceSeconds      int
 }
 
 type RetiredGroup struct {
