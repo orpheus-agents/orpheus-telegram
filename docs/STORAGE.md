@@ -120,3 +120,16 @@ belongs to the event that created the part and survives retries.
 
 The background queue sample uses `messages_triggers` to find pending
 requests. The plan fixture selected 1,000 triggers from 1,010,000 messages.
+
+## Recovery during transcription
+
+Resume an active event stream before waiting for a recording. A blocked
+provider must leave the stream free to deliver comments and the answer.
+`TestWatchDuringVoiceRecovery` checks both requests in flight after restart.
+A pending recording within the first request's batch window holds that
+batch until recognition finishes. A later one waits for the next batch.
+
+Migration 8 indexes retained voice quotes by dialog and reply target.
+On the plan fixture, both a hit and a miss in a 10,010-message dialog
+use `messages_voice_quotes`. A failed database lookup leaves the
+request pending for retry.

@@ -96,7 +96,7 @@ func (x *Executor) Step(ctx context.Context, id int64) (State, error) {
 
 func (x *Executor) step(ctx context.Context, id int64) (State, error) {
 	var allowed, acquired bool
-	var voice db.Message
+
 	now := time.Now()
 	s, err := x.locked(ctx, id, func(q *db.Queries, s *State) error {
 		s.NextActionAt = nil
@@ -135,18 +135,6 @@ func (x *Executor) step(ctx context.Context, id int64) (State, error) {
 			store.Wake(&s.Dialog, now.Add(3*time.Second))
 			return nil
 		}
-		if s.Submit == nil && b.First == 0 && s.NextActionAt == nil && s.LastSeq > s.ProcessedThrough {
-			voice, err = q.FirstVoice(ctx, id)
-			if errors.Is(err, pgx.ErrNoRows) {
-				return nil
-			}
-			if err != nil {
-				return err
-			}
-			// Leave a durable wake for a crash during network I/O.
-			store.Wake(&s.Dialog, now.Add(time.Second))
-			return nil
-		}
 		if s.Submit != nil {
 			if existing || s.Submit.Transfer {
 				revoked, err := p.revoked(ctx, q, *s, s.Submit.Batch)
@@ -182,8 +170,8 @@ func (x *Executor) step(ctx context.Context, id int64) (State, error) {
 		}
 		return State{}, err
 	}
-	if voice.PendingVoice != nil {
-		return x.processVoice(ctx, s, voice)
+	if s.voice != nil {
+		return x.processVoice(ctx, s, *s.voice)
 	}
 	if s.verify != nil {
 		return x.verifyDelivery(ctx, s)
@@ -257,10 +245,7 @@ func (x *Executor) step(ctx context.Context, id int64) (State, error) {
 			return nil
 		}
 		if sendErr == nil {
-			if !sub.Transfer && p.Workflow.Voice.ShowTranscription && p.Workflow.Voice.Enabled() {
-				current.Display = sub.Batch
-			}
-			return current.Accepted(ctx, q, op.Key, accepted)
+			return x.accept(ctx, q, current, accepted)
 		}
 		e, _ := errors.AsType[*orpheus.Error](sendErr)
 		switch e.Code {
@@ -284,6 +269,25 @@ func (x *Executor) step(ctx context.Context, id int64) (State, error) {
 		}
 		return current.Rejected(ctx, q, x.Catalog, op.Key, key)
 	})
+}
+
+// Both the POST and the recovery lookup can confirm the first admission.
+// Capture transcripts before advancing the cursor releases history for pruning.
+func (x *Executor) accept(ctx context.Context, q *db.Queries, s *State, a api.Accepted) error {
+	sub := s.Submit
+	v := x.Policies[s.Workflow].Workflow.Voice
+	if !sub.Transfer && v.Enabled() && v.ShowTranscription {
+		rows, err := q.NewMessages(ctx, db.NewMessagesParams{DialogID: s.ID, ProcessedThrough: sub.Batch.First - 1, Through: sub.Batch.Through})
+		if err != nil {
+			return err
+		}
+		for _, m := range rows {
+			if m.VoiceSeconds > 0 && m.IsTrigger && len(m.ForwardOrigin) == 0 {
+				s.Display = append(s.Display, Transcript{ID: m.TelegramMessageID, Seconds: m.VoiceSeconds, Text: m.Body})
+			}
+		}
+	}
+	return s.Accepted(ctx, q, sub.Operation.Key, a)
 }
 
 func (x *Executor) reconcile(ctx context.Context, s State) (State, error) {
@@ -311,7 +315,7 @@ func (x *Executor) reconcile(ctx context.Context, s State) (State, error) {
 			return nil
 		}
 		if a.RunID != uuid.Nil {
-			return current.Accepted(ctx, q, op.Key, a)
+			return x.accept(ctx, q, current, a)
 		}
 		if op.RunID == uuid.Nil {
 			// A changed workflow must not replay old credentials or open a

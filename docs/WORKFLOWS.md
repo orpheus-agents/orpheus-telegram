@@ -92,7 +92,7 @@ voice:
 | `voice.mode` | Recordings selected for transcription |
 | --- | --- |
 | `disabled` (default) | None |
-| `addressed` | Authorized direct messages, explicit group requests and recordings requested by text reply |
+| `addressed` | Authorized direct messages, explicit group requests and recordings requested by [text reply](ROUTING.md) |
 | `allowed` | Also group recordings from people in `allowed_user_ids`. Group routes require a nonempty list |
 | `all` | Also every other identified human speaker in the routed group or topic |
 
@@ -107,10 +107,12 @@ Check Telegram privacy mode if the bot receives only replies and commands.
 In `all`, restrict `allowed_user_ids` to limit who can start a run. An
 empty group list lets every human participant invoke the agent.
 
-An authorized person can explicitly address the bot in a text reply to
-a voice message in the same topic. This can send another person's recording
-to OpenAI even if the speaker cannot start a run. The full transcript is
-required for that request. Speech cannot execute commands or change profiles.
+An authorized text request replying to a voice message in the same topic
+can send another person's recording to OpenAI even if the speaker cannot
+start a run. The full transcript is required for that request.
+
+Typed caption tags can select a profile on the first request. Speech
+cannot execute commands or change profiles.
 
 The connector processes Ogg/Opus, MP3 and M4A in memory up to the smaller
 of `files.max_file_bytes` and 20 MiB. It processes four recordings at once,
@@ -119,7 +121,7 @@ The transcript stays in PostgreSQL under the usual history limits.
 A crash before saving it can cause a second billable request. Use
 `/stop` to cancel pending work or `/new` to discard the dialog.
 
-With `show_transcription: true`, the connector quietly replies to the
-original request with an expandable quote after admission. Everyone in the
-chat can read it. Background speech, quoted recordings and forwards stay
-unpublished. A failed preview never blocks the agent's answer.
+With `show_transcription: true`, the connector sends a silent reply to
+each admitted voice request. The localized heading and expandable quote
+are visible to everyone in the chat. The connector skips discussion,
+forwards and quoted recordings. A failed preview never blocks the answer.

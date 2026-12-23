@@ -95,6 +95,15 @@ or byte limit, the connector tries again without quotes. It never triggers comma
 profile, downloads a file or reopens a previous session. External replies
 and nested quotes supply no quoted text.
 
+With voice enabled, an authorized human's text request replying directly
+to a human recording in the same topic needs its full transcript. The
+speaker does not need permission to invoke the agent. With the default
+policy, address the bot in the text. With `start_on_mention: false`, the
+reply itself suffices. The connector reuses a stored transcript from the
+original or a previous reply. Otherwise it sends the recording to OpenAI.
+The request budget counts the transcript once, including when several
+requests quote it. The connector rejects a request that cannot fit it.
+
 New batches recheck stored bot messages and quotes against the current
 lists. Removing a bot cannot recall context already submitted to Orpheus.
 Use `/new` to discard the current dialog. Retries of an already dispatched

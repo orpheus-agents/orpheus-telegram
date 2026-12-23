@@ -104,6 +104,11 @@ func TestPlans(t *testing.T) {
 			t.Fatal(err)
 		}
 		explain(firstVoice, 42)
+		if _, err := c.Exec(ctx, `UPDATE messages SET reply_to=77,reply_context='{"media":"voice","text":"hello"}' WHERE dialog_id=42 AND seq=9801; ANALYZE messages`); err != nil {
+			t.Fatal(err)
+		}
+		explain(voiceText, 42, 77)
+		explain(voiceText, 42, 78)
 		explain(triggerPage, 42, 0)
 		explain(protectedPosition, 42, now, 0)
 		explain(trimMessages, 42, 9000)
