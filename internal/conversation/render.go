@@ -11,6 +11,8 @@ import (
 )
 
 type header struct {
+	Source  string           `yaml:"source,omitempty"`
+	Seconds int              `yaml:"duration_seconds,omitempty"`
 	Role    string           `yaml:"role"`
 	ID      int64            `yaml:"id"`
 	Author  string           `yaml:"author"`
@@ -31,6 +33,9 @@ func Render(rows []db.Message, b Batch, clarify bool, files map[int64]string) ([
 		h := &headers[i]
 		h.ID, h.Author, h.Sender = m.TelegramMessageID, m.AuthorName, m.AuthorID
 		h.ReplyTo, h.Album, h.File = m.ReplyTo, m.MediaGroupID, files[m.TelegramMessageID]
+		if m.VoiceSeconds > 0 {
+			h.Source, h.Seconds = "voice", m.VoiceSeconds
+		}
 		switch {
 		case m.Outgoing:
 			h.Role = "previous_agent_answer"

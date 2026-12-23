@@ -27,14 +27,16 @@ const (
 const UserNotAllowed = "user_not_allowed"
 
 type Decision struct {
-	Reason   string
-	Quote    *Quote
-	Action   Action
-	Topic    config.Topic
-	Sender   config.Sender
-	Workflow string
-	Command  string
-	Tags     []string
+	RecordVoice bool
+	Addressed   bool
+	Reason      string
+	Quote       *Quote
+	Action      Action
+	Topic       config.Topic
+	Sender      config.Sender
+	Workflow    string
+	Command     string
+	Tags        []string
 }
 
 type Router struct {
@@ -202,7 +204,13 @@ func (r *Router) Decide(m *telego.Message, edited bool) Decision {
 	switch {
 	case m.Voice != nil:
 		d.Reason = "voice"
-		if !edited && allowed && addressed {
+		if selected, _ := r.VoiceAccess(workflow, topic, d.Sender, addressed); selected {
+			d.RecordVoice, d.Addressed = true, addressed
+			d.Action, d.Reason = Collect, "voice_pending"
+		} else if edited && t.voice.Enabled() && allowed && !d.Sender.IsBot {
+			// An edited caption can withdraw an explicit address before dispatch.
+			d.Action = Collect
+		} else if !edited && allowed && addressed && !t.voice.Enabled() && !d.Sender.IsBot {
 			d.Reason = "voice_notice"
 			d.Action = UnsupportedVoice
 		}
