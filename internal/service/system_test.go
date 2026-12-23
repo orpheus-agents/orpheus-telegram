@@ -58,11 +58,14 @@ func TestQueueSample(t *testing.T) {
  ($1,2,2,now(),'discussion',false,false),($1,3,3,now(),'excluded',true,true)`, rows[0].ID); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := w.pool.Exec(ctx, "UPDATE messages SET pending_voice='{}' WHERE seq=2 AND dialog_id=$1", rows[0].ID); err != nil {
+		t.Fatal(err)
+	}
 	w.sample(ctx)
 	rec := httptest.NewRecorder()
 	w.system.metrics.Handler.ServeHTTP(rec, httptest.NewRequest("GET", "/metrics", nil))
 	body := rec.Body.String()
-	if !strings.Contains(body, "orpheus_telegram_pending_inputs 1\n") || strings.Contains(body, "secret") || strings.Contains(body, "chat_id") || strings.Contains(body, "orpheus_telegram_oldest_input_age_seconds 0\n") {
+	if !strings.Contains(body, "orpheus_telegram_voice_pending 1\n") || !strings.Contains(body, "orpheus_telegram_pending_inputs 1\n") || strings.Contains(body, "secret") || strings.Contains(body, "chat_id") || strings.Contains(body, "orpheus_telegram_oldest_input_age_seconds 0\n") {
 		t.Fatal("incorrect queue metrics")
 	}
 }

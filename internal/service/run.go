@@ -25,11 +25,12 @@ func Run(ctx context.Context, p config.Process, catalog *localize.Catalog) error
 			return errors.New("invalid database configuration")
 		}
 		defer pool.Close()
-		w, err := prepare(ctx, p, catalog, pool)
+		w, err := prepare(ctx, p, catalog, pool, sys.metrics)
 		if err != nil {
 			return err
 		}
 		w.system = sys
+
 		return withOwnership(ctx, pool.Config().ConnConfig, w.run)
 	})
 }
@@ -40,11 +41,11 @@ func Validate(ctx context.Context, p config.Process, catalog *localize.Catalog) 
 	if _, err := pgxpool.ParseConfig(p.DatabaseURL); err != nil {
 		return errors.New("invalid database configuration")
 	}
-	_, err := prepare(ctx, p, catalog, nil)
+	_, err := prepare(ctx, p, catalog, nil, nil)
 	return err
 }
 
-func prepare(ctx context.Context, p config.Process, catalog *localize.Catalog, pool *pgxpool.Pool) (*workers, error) {
+func prepare(ctx context.Context, p config.Process, catalog *localize.Catalog, pool *pgxpool.Pool, metrics *telemetry.Metrics) (*workers, error) {
 	core, err := orpheus.New(p.OrpheusURL, p.OrpheusKey)
 	if err != nil {
 		return nil, err
@@ -60,6 +61,9 @@ func prepare(ctx context.Context, p config.Process, catalog *localize.Catalog, p
 		if err != nil {
 			return nil, err
 		}
+	}
+	if speech != nil && metrics != nil {
+		speech.OnRequest = metrics.VoiceRequests.Inc
 	}
 	bots, err := telegram.Connect(ctx, p)
 	if err != nil {
@@ -78,7 +82,7 @@ func prepare(ctx context.Context, p config.Process, catalog *localize.Catalog, p
 		}
 		x := &dialog.Executor{DB: pool, Core: core, Catalog: catalog, Routes: routes, Policies: make(map[string]dialog.Policy), Telegram: b.Client, Capacity: &dialog.Capacity{}}
 		if speech != nil {
-			x.Voice = &dialog.VoiceWorker{Router: inbox.Router(), Slots: slots, Transcribe: speech.Transcribe}
+			x.Voice = &dialog.VoiceWorker{Metrics: metrics, Router: inbox.Router(), Slots: slots, Transcribe: speech.Transcribe}
 		}
 		if box != nil {
 			x.Box = box

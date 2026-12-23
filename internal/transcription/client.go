@@ -26,6 +26,7 @@ var (
 )
 
 type Client struct {
+	OnRequest            func()
 	http                 *http.Client
 	endpoint, key, model string
 }
@@ -170,6 +171,9 @@ func (c *Client) send(ctx context.Context, body []byte, contentType string) (str
 	}
 	req.Header.Set("Authorization", "Bearer "+c.key)
 	req.Header.Set("Content-Type", contentType)
+	if c.OnRequest != nil {
+		c.OnRequest()
+	}
 	res, err := c.http.Do(req)
 	if err != nil {
 		return "", 0, ErrProvider

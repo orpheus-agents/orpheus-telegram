@@ -178,3 +178,69 @@ func TestVoiceQuoteAuthorization(t *testing.T) {
 		}
 	}
 }
+
+func TestVoiceFailureVisibility(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		author        int64
+		reply, notice bool
+	}{
+		{"background", 7, false, false}, {"reply", 7, true, true}, {"context only", 8, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			x, in, _ := voiceFixture(t, "all")
+			m := voiceMessage(1, tc.author)
+			if tc.reply {
+				m.ReplyToMessage = &telego.Message{MessageID: 40, Chat: m.Chat, From: &telego.User{ID: 99, IsBot: true}}
+			}
+			acceptMessage(t, in, m)
+			x.Voice.Transcribe = func(context.Context, []byte) (string, error) { return "", context.DeadlineExceeded }
+			row := voiceRow(t, x, m)
+			if _, err := x.Step(t.Context(), row.ID); err != nil {
+				t.Fatal(err)
+			}
+			var notice, trigger bool
+			err := x.DB.QueryRow(t.Context(), "SELECT EXISTS (SELECT 1 FROM deliveries WHERE dialog_id=$1), EXISTS (SELECT 1 FROM messages WHERE dialog_id=$1 AND (is_trigger OR pending_voice IS NOT NULL))", row.ID).Scan(&notice, &trigger)
+			if err != nil || notice != tc.notice || trigger {
+				t.Fatal(notice, trigger, err)
+			}
+		})
+	}
+}
+
+func TestVoiceEditAndIndependentDialog(t *testing.T) {
+	x, in, _ := voiceFixture(t, "allowed")
+	m := voiceMessage(1, 7)
+	acceptMessage(t, in, m)
+	other := voiceMessage(2, 7)
+	other.IsTopicMessage, other.MessageThreadID = true, 9
+	other.Text, other.Voice = "Орфей, привет", nil
+	acceptMessage(t, in, other)
+	ctx := t.Context()
+	x.Voice.Transcribe = func(context.Context, []byte) (string, error) {
+		s, err := Load(voiceRow(t, x, other))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = s.Plan(ctx, db.New(x.DB), x.Policies["ops"], time.Now()); err != nil || s.Submit == nil {
+			t.Fatal("unrelated topic blocked", err)
+		}
+		m.Caption = "Орфей, важно"
+		if err = in.Accept(ctx, []telego.Update{{UpdateID: 3, EditedMessage: m}}, telegram.Cursor{Offset: 4, LastUpdate: time.Now()}); err != nil {
+			t.Fatal(err)
+		}
+		return "obsolete", nil
+	}
+	id := voiceRow(t, x, m).ID
+	if _, err := x.Step(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	x.Voice.Transcribe = func(context.Context, []byte) (string, error) { return "latest", nil }
+	if _, err := x.Step(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	row, err := db.New(x.DB).MessageByTelegramID(ctx, db.MessageByTelegramIDParams{DialogID: id, TelegramMessageID: 1})
+	if err != nil || row.Body != "Орфей, важно\nlatest" || !row.IsTrigger {
+		t.Fatal(err, row)
+	}
+}

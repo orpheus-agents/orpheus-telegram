@@ -9,7 +9,8 @@ temporary download URL or the file bytes.
 | Photo | Highest resolution within the known image and batch limits |
 | Document | Original file. Image MIME types use the image limit |
 | Audio or video | Original file under the file limit |
-| Voice, video note, sticker or animation | No file reference |
+| Native voice | [Optional transcription](WORKFLOWS.md#voice-messages) in the connector |
+| Video note, sticker or animation | No file reference |
 
 If every photo size exceeds the limit, the extractor retains a reference
 to report the skipped file. A missing size still requires a byte limit

@@ -79,7 +79,15 @@ on the first non-deleted item, even if a later caption triggered the run.
 
 ## Voice messages
 
-This step validates settings only. Live processing is pending.
+Choose which native voice messages the connector can send to OpenAI.
+Ordinary audio files still follow the [file settings](FILES.md).
+
+```yaml
+voice:
+  mode: allowed
+  max_duration: 10m
+  show_transcription: false
+```
 
 | `voice.mode` | Recordings selected for transcription |
 | --- | --- |
@@ -91,3 +99,27 @@ This step validates settings only. Live processing is pending.
 `voice.max_duration` defaults to `10m`. `voice.show_transcription` defaults
 to `false`. Enabling voice requires an [application key](PROCESS.md#transcription).
 Selection never grants permission to start a run.
+
+In a group, reply to the bot or address it in a caption. In `allowed` and
+`all`, the connector also checks the opening words for a configured name.
+Ordinary discussion goes into the next request within the history budget.
+Check Telegram privacy mode if the bot receives only replies and commands.
+In `all`, restrict `allowed_user_ids` to limit who can start a run. An
+empty group list lets every human participant invoke the agent.
+
+An authorized person can explicitly address the bot in a text reply to
+a voice message in the same topic. This can send another person's recording
+to OpenAI even if the speaker cannot start a run. The full transcript is
+required for that request. Speech cannot execute commands or change profiles.
+
+The connector processes Ogg/Opus, MP3 and M4A in memory up to the smaller
+of `files.max_file_bytes` and 20 MiB. It processes four recordings at once,
+one per dialog. Later requests in that dialog wait for earlier speech.
+The transcript stays in PostgreSQL under the usual history limits.
+A crash before saving it can cause a second billable request. Use
+`/stop` to cancel pending work or `/new` to discard the dialog.
+
+With `show_transcription: true`, the connector quietly replies to the
+original request with an expandable quote after admission. Everyone in the
+chat can read it. Background speech, quoted recordings and forwards stay
+unpublished. A failed preview never blocks the agent's answer.
