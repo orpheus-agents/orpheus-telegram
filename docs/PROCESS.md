@@ -21,6 +21,15 @@ then checks for [routing conflicts](ROUTING.md) across each bot's workflows.
 | `TELEGRAM_LANGUAGE` | [Connector messages](LANGUAGE.md) in English (`en`) or Russian (`ru`). Defaults to `en` |
 | `AGENTBOX_API_KEY`, `AGENTBOX_API_URL` | Optional [file import during a run](SANDBOX.md#files-sent-during-a-run) and SDK endpoint. Without a key, file requests wait for the next run |
 
+## Transcription
+
+Both validation and startup require `TRANSCRIPTION_API_KEY` if any
+[workflow](WORKFLOWS.md#voice-messages) enables voice processing. The app
+uses `TRANSCRIPTION_MODEL` (default `gpt-transcribe`) and
+`TRANSCRIPTION_BASE_URL` (default `https://api.openai.com/v1`).
+`TRANSCRIPTION_PROXY_URL` sets a separate HTTP, HTTPS or SOCKS5 proxy.
+Keep these settings in the connector process.
+
 ## Database ownership
 
 Use one database per connector and connect directly to PostgreSQL or use

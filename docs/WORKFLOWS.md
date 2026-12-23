@@ -76,3 +76,18 @@ clarifications. Pending work can temporarily exceed the history limit.
 
 For albums, [Telegram places the reaction](https://core.telegram.org/bots/api#setmessagereaction)
 on the first non-deleted item, even if a later caption triggered the run.
+
+## Voice messages
+
+This step validates settings only. Live processing is pending.
+
+| `voice.mode` | Recordings selected for transcription |
+| --- | --- |
+| `disabled` (default) | None |
+| `addressed` | Authorized direct messages, explicit group requests and recordings requested by text reply |
+| `allowed` | Also group recordings from people in `allowed_user_ids`. Group routes require a nonempty list |
+| `all` | Also every other identified human speaker in the routed group or topic |
+
+`voice.max_duration` defaults to `10m`. `voice.show_transcription` defaults
+to `false`. Enabling voice requires an [application key](PROCESS.md#transcription).
+Selection never grants permission to start a run.

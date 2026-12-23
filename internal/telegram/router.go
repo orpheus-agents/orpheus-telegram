@@ -44,6 +44,7 @@ type Router struct {
 }
 
 type trigger struct {
+	voice config.Voice
 	every bool
 	names []*regexp.Regexp
 }
@@ -60,9 +61,44 @@ func NewRouter(bot telego.User, workflows []config.Workflow) (*Router, error) {
 		if err != nil {
 			return nil, fmt.Errorf("workflow %q: invalid trigger pattern: %w", w.ID, err)
 		}
-		r.triggers[w.ID] = trigger{every: !w.StartOnMention, names: pattern}
+		r.triggers[w.ID] = trigger{voice: w.Voice, every: !w.StartOnMention, names: pattern}
 	}
 	return r, nil
+}
+
+// VoiceAccess separates permission to transcribe from permission to invoke.
+// Re-evaluate the exact route when a pending recording survives a restart.
+func (r *Router) VoiceAccess(workflow string, topic config.Topic, sender config.Sender, addressed bool) (transcribe, invoke bool) {
+	if sender.ID <= 0 || sender.IsBot || sender.OnBehalfOfChat || sender.ID == r.bot.ID || workflow == "" {
+		return false, false
+	}
+	kind := "supergroup"
+	if topic.ChatID > 0 {
+		kind = "private"
+	}
+	id, allowed := r.routes.Resolve(kind, topic, sender)
+	v := r.triggers[workflow].voice
+	if id != workflow || !v.Enabled() {
+		return false, false
+	}
+	if kind == "private" {
+		return allowed, allowed
+	}
+	switch v.Mode {
+	case "all":
+		return true, allowed
+	case "allowed":
+		return allowed, allowed
+	default:
+		return addressed && allowed, addressed && allowed
+	}
+}
+
+// VoiceTrigger is evaluated only after access checks. Speech never supplies
+// Telegram entities, slash commands or profile tags.
+func (r *Router) VoiceTrigger(workflow, text string, addressed, forwarded bool) bool {
+	t, ok := r.triggers[workflow]
+	return ok && (addressed || t.every || !forwarded && parseContent(text, nil, r.bot, t.names).named)
 }
 
 func namePattern(w config.Workflow) ([]*regexp.Regexp, error) {
