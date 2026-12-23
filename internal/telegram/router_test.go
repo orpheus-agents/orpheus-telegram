@@ -318,10 +318,20 @@ func TestDeniedGroupMedia(t *testing.T) {
 
 func TestVoiceAccess(t *testing.T) {
 	for _, mode := range []string{"disabled", "addressed", "allowed", "all"} {
-		r := router(t)
-		v := r.triggers["ops"]
-		v.voice.Mode = mode
-		r.triggers["ops"] = v
+		topic := config.Topic{ChatID: -1, TopicID: 42}
+		r, err := NewRouter(bot, []config.Workflow{
+			{ID: "ops", Voice: config.Voice{Mode: mode}, AllowedUserIDs: []int64{1}, AllowedChatIDs: []int64{-1}, DirectMessages: true},
+			{ID: "topic", Voice: config.Voice{Mode: "allowed"}, AllowedUserIDs: []int64{2}, AllowedTopics: []config.Topic{topic}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, id := range []int64{1, 2} {
+			selected, allowed := r.VoiceAccess("topic", topic, config.Sender{ID: id}, false)
+			if selected != (id == 2) || allowed != (id == 2) {
+				t.Fatal(mode, id, selected, allowed)
+			}
+		}
 		for _, tc := range []struct {
 			id, chat, topic              int64
 			addressed, selected, allowed bool
