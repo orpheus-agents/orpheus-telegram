@@ -20,7 +20,7 @@ const (
 	takeoverGrace = probeInterval + probeTimeout + 5*time.Second + time.Second
 )
 
-func withOwnership(ctx context.Context, cfg *pgx.ConnConfig, run func(context.Context) error) error {
+func withOwnership(ctx context.Context, cfg *pgx.ConnConfig, run func(context.Context, context.Context) error) error {
 	connect, cancel := context.WithTimeout(ctx, 10*time.Second)
 	conn, err := pgx.ConnectConfig(connect, cfg)
 	cancel()
@@ -72,13 +72,25 @@ func withOwnership(ctx context.Context, cfg *pgx.ConnConfig, run func(context.Co
 	if err != nil {
 		return errors.New("worker lock connection lost before recovery")
 	}
+	// Stop admission immediately on shutdown. Keep probing the lock while
+	// previously dispatched transcription requests finish and commit.
+	drain, abort := context.WithCancel(context.WithoutCancel(ctx))
+	defer abort()
+	disarm := context.AfterFunc(ctx, func() {
+		select {
+		case <-drain.Done():
+		case <-time.After(5 * time.Second):
+			abort()
+		}
+	})
+	defer disarm()
 	ctx, stop := context.WithCancelCause(ctx)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		for {
 			select {
-			case <-ctx.Done():
+			case <-drain.Done():
 				return
 			case <-time.After(probeInterval):
 			}
@@ -88,16 +100,18 @@ func withOwnership(ctx context.Context, cfg *pgx.ConnConfig, run func(context.Co
 			err := conn.Ping(probe)
 			cancel()
 			if err != nil {
+				abort()
 				stop(errors.New("worker lock connection lost"))
 				return
 			}
 		}
 	}()
 	defer func() {
+		abort()
 		stop(nil)
 		<-done
 	}()
-	err = run(ctx)
+	err = run(ctx, drain)
 	if cause := context.Cause(ctx); cause != nil {
 		return cause
 	}

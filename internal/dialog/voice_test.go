@@ -19,10 +19,16 @@ import (
 	"github.com/orpheus-agents/orpheus-telegram/internal/store/db"
 )
 
-type downloads struct{ calls int }
+type downloads struct {
+	calls      int
+	onDownload func()
+}
 
 func (d *downloads) Download(ctx context.Context, id string, size, limit int64) ([]byte, error) {
 	d.calls++
+	if d.onDownload != nil {
+		d.onDownload()
+	}
 	deadline, ok := ctx.Deadline()
 	if !ok || time.Until(deadline) > 2*time.Minute || id != "file" || size != 4 || limit != 100 {
 		return nil, errors.New("bad download")
@@ -164,7 +170,7 @@ func TestVoiceBatchCutoff(t *testing.T) {
 		if s.Submit != nil || s.voice == nil {
 			t.Fatal("froze text prefix")
 		}
-		s, err = x.processVoice(ctx, s, *s.voice)
+		s, err = x.processVoice(ctx, ctx, s, *s.voice)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -191,7 +197,7 @@ func TestVoiceMetrics(t *testing.T) {
 		}
 	}
 	x.Voice.Transcribe = new(transcription.Client).Transcribe
-	if _, err := x.recognize(t.Context(), v, w); !errors.Is(err, transcription.ErrFormat) {
+	if _, err := x.recognize(t.Context(), t.Context(), v, w); !errors.Is(err, transcription.ErrFormat) {
 		t.Fatal(err)
 	}
 	check("voice_audio_seconds_total 0", "transcription_requests_total 0", `voice_processing_seconds_count{result="format"} 1`)
@@ -200,19 +206,19 @@ func TestVoiceMetrics(t *testing.T) {
 		attempt(false)
 		return "ok", nil
 	}
-	if _, err := x.recognize(t.Context(), v, w); err != nil {
+	if _, err := x.recognize(t.Context(), t.Context(), v, w); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if _, err := x.recognize(ctx, v, w); !errors.Is(err, context.Canceled) {
+	if _, err := x.recognize(ctx, ctx, v, w); !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
 	check("voice_audio_seconds_total 10", "transcription_requests_total 2", `voice_processing_seconds_count{result="success"} 1`, `voice_processing_seconds_count{result="cancelled"} 1`)
 }
 
 func TestVoiceShutdown(t *testing.T) {
-	for _, mode := range []string{"commit", "timeout", "lock lost", "interrupt"} {
+	for _, mode := range []string{"commit", "timeout", "lock lost", "interrupt", "download"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx := t.Context()
 			x, in, d := voiceFixture(t, "allowed")
@@ -221,17 +227,22 @@ func TestVoiceShutdown(t *testing.T) {
 			id := voiceRow(t, x, m).ID
 			process, shutdown := context.WithCancel(ctx)
 			defer shutdown()
-			x.Voice.Shutdown = process.Done()
-			op, stop := context.WithCancelCause(process)
+			if mode == "download" {
+				d.onDownload = shutdown
+			}
+			drain, stop := context.WithCancelCause(ctx)
 			defer stop(nil)
 			x.Voice.Transcribe = func(work context.Context, _ []byte, _ func(bool)) (string, error) {
+				shutdown()
 				switch mode {
+				case "download":
+					t.Fatal("started provider request during shutdown")
 				case "lock lost":
 					stop(errors.New("ownership lost"))
 				case "interrupt":
 					stop(nil)
-				default:
-					shutdown()
+				case "timeout":
+					time.AfterFunc(50*time.Millisecond, func() { stop(nil) })
 				}
 				if mode == "commit" {
 					select {
@@ -250,12 +261,12 @@ func TestVoiceShutdown(t *testing.T) {
 				}
 			}
 			start := time.Now()
-			_, err := x.Step(op, id)
+			_, err := x.StepWithDrain(process, drain, id)
 			elapsed := time.Since(start)
 			if mode == "commit" && err != nil || mode != "commit" && !errors.Is(err, context.Canceled) {
 				t.Fatal(err)
 			}
-			if mode == "timeout" && elapsed < 5*time.Second || mode != "timeout" && elapsed > 2*time.Second {
+			if mode == "timeout" && elapsed < 50*time.Millisecond || mode != "timeout" && elapsed > 2*time.Second {
 				t.Fatal(elapsed)
 			}
 			if err := Recover(ctx, x.DB, func(int64) *Executor { return x }); err != nil {

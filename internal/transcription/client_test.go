@@ -191,3 +191,28 @@ func TestHeaderAndDeadline(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestShutdownBeforeAttempt(t *testing.T) {
+	for _, before := range []bool{false, true} {
+		shutdown := make(chan struct{})
+		var calls atomic.Int32
+		c := fixture(t, func(w http.ResponseWriter, _ *http.Request) {
+			if calls.Add(1) == 1 && !before {
+				close(shutdown)
+			}
+			w.Header().Set("Retry-After", "0")
+			w.WriteHeader(http.StatusTooManyRequests)
+		})
+		c.Shutdown = shutdown
+		want := int32(1)
+		if before {
+			close(shutdown)
+			want = 0
+		}
+		var attempts int32
+		_, err := c.Transcribe(t.Context(), []byte(sample), func(bool) { attempts++ })
+		if !errors.Is(err, context.Canceled) || calls.Load() != want || attempts != want {
+			t.Fatal(err, calls.Load(), attempts)
+		}
+	}
+}
