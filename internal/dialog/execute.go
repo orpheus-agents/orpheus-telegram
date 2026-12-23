@@ -16,7 +16,6 @@ import (
 	"github.com/orpheus-agents/orpheus-telegram/internal/sandbox"
 	"github.com/orpheus-agents/orpheus-telegram/internal/store"
 	"github.com/orpheus-agents/orpheus-telegram/internal/store/db"
-	"github.com/orpheus-agents/orpheus-telegram/internal/telegram"
 	api "github.com/orpheus-agents/orpheus/client"
 )
 
@@ -27,8 +26,11 @@ type Executor struct {
 	Catalog  *localize.Catalog
 	Routes   *config.Routes
 	Policies map[string]Policy
-	Telegram *telegram.Client
-	Box      interface {
+	Telegram interface {
+		Download(context.Context, string, int64, int64) ([]byte, error)
+	}
+	Voice *VoiceWorker
+	Box   interface {
 		Import(context.Context, agentbox.Target, sandbox.Manifest, sandbox.Download) error
 	}
 }
@@ -94,6 +96,7 @@ func (x *Executor) Step(ctx context.Context, id int64) (State, error) {
 
 func (x *Executor) step(ctx context.Context, id int64) (State, error) {
 	var allowed, acquired bool
+	var voice db.Message
 	now := time.Now()
 	s, err := x.locked(ctx, id, func(q *db.Queries, s *State) error {
 		s.NextActionAt = nil
@@ -132,6 +135,18 @@ func (x *Executor) step(ctx context.Context, id int64) (State, error) {
 			store.Wake(&s.Dialog, now.Add(3*time.Second))
 			return nil
 		}
+		if s.Submit == nil && b.First == 0 && s.NextActionAt == nil && s.LastSeq > s.ProcessedThrough {
+			voice, err = q.FirstVoice(ctx, id)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			// Leave a durable wake for a crash during network I/O.
+			store.Wake(&s.Dialog, now.Add(time.Second))
+			return nil
+		}
 		if s.Submit != nil {
 			if existing || s.Submit.Transfer {
 				revoked, err := p.revoked(ctx, q, *s, s.Submit.Batch)
@@ -166,6 +181,9 @@ func (x *Executor) step(ctx context.Context, id int64) (State, error) {
 			x.Capacity.release(id)
 		}
 		return State{}, err
+	}
+	if voice.PendingVoice != nil {
+		return x.processVoice(ctx, s, voice)
 	}
 	if s.verify != nil {
 		return x.verifyDelivery(ctx, s)

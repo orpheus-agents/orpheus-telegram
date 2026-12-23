@@ -1,0 +1,116 @@
+package dialog
+
+import (
+	"context"
+	"encoding/json/v2"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/mymmrac/telego"
+	"github.com/orpheus-agents/orpheus-telegram/internal/config"
+	"github.com/orpheus-agents/orpheus-telegram/internal/localize"
+	"github.com/orpheus-agents/orpheus-telegram/internal/store"
+	"github.com/orpheus-agents/orpheus-telegram/internal/store/db"
+)
+
+type downloads struct{ calls int }
+
+func (d *downloads) Download(ctx context.Context, id string, size, limit int64) ([]byte, error) {
+	d.calls++
+	deadline, ok := ctx.Deadline()
+	if !ok || time.Until(deadline) > 2*time.Minute || id != "file" || size != 4 || limit != 100 {
+		return nil, errors.New("bad download")
+	}
+	return []byte("data"), nil
+}
+
+func voiceFixture(t *testing.T, mode string) (*Executor, *Inbox, *downloads) {
+	t.Helper()
+	pool := database(t)
+	p := testPolicy(t)
+	p.Workflow.Voice = config.Voice{Mode: mode, MaxDuration: time.Minute}
+	p.Workflow.StartOnMention = true
+	p.Workflow.TriggerNames = []string{"Орфей"}
+	p.Workflow.DirectMessages = true
+	flows := []config.Workflow{p.Workflow}
+	c, err := localize.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	in, err := NewInbox(pool, telego.User{ID: 99, IsBot: true, Username: "OpsBot"}, flows, c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	routes, err := config.NewRoutes(99, flows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := &downloads{}
+	x := &Executor{DB: pool, Routes: routes, Catalog: c, Policies: map[string]Policy{"ops": p}, Telegram: d,
+		Voice: &VoiceWorker{Router: in.Router(), Slots: make(chan struct{}, 1), Transcribe: func(ctx context.Context, b []byte) (string, error) {
+			if string(b) != "data" {
+				return "", errors.New("bad audio")
+			}
+			return "Орфей, привет", nil
+		}}}
+	return x, in, d
+}
+
+func TestVoiceStep(t *testing.T) {
+	for _, tc := range []struct {
+		name, mode        string
+		author            int64
+		seconds           int
+		calls             int
+		excluded, trigger bool
+	}{
+		{"named", "allowed", 7, 10, 1, false, true},
+		{"context only", "all", 8, 10, 1, false, false},
+		{"access removed", "allowed", 8, 10, 0, true, false},
+		{"duration", "allowed", 7, 61, 0, true, false},
+		{"disabled", "disabled", 7, 10, 0, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			x, _, d := voiceFixture(t, tc.mode)
+			ctx := t.Context()
+			q := db.New(x.DB)
+			if err := q.EnsureBot(ctx, 99); err != nil {
+				t.Fatal(err)
+			}
+			key := db.EnsureDialogParams{ChatID: -1, BotID: 99, Workflow: "ops"}
+			if err := q.EnsureDialog(ctx, key); err != nil {
+				t.Fatal(err)
+			}
+			row, err := q.LockDialog(ctx, db.LockDialogParams(key))
+			if err != nil {
+				t.Fatal(err)
+			}
+			meta, err := json.Marshal(recording{FileID: "file", Size: 4, Seconds: tc.seconds, Addressed: tc.seconds > 60})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := store.Record(ctx, q, &row, 0, db.InsertMessageParams{TelegramMessageID: 1, AuthorID: &tc.author, SentAt: time.Now(), PendingVoice: meta}, false, time.Now()); err != nil {
+				t.Fatal(err)
+			}
+			if err := store.Save(ctx, q, row); err != nil {
+				t.Fatal(err)
+			}
+			if err := Recover(ctx, x.DB, func(int64) *Executor { return x }); err != nil {
+				t.Fatal(err)
+			}
+			x.Voice.Slots <- struct{}{}
+			if s, err := x.Step(ctx, row.ID); err != nil || s.NextActionAt == nil || d.calls != 0 {
+				t.Fatal(err, d.calls)
+			}
+			<-x.Voice.Slots
+			if _, err := x.Step(ctx, row.ID); err != nil {
+				t.Fatal(err)
+			}
+			m, err := q.MessageByTelegramID(ctx, db.MessageByTelegramIDParams{DialogID: row.ID, TelegramMessageID: 1})
+			if err != nil || m.Excluded != tc.excluded || m.PendingVoice != nil || m.IsTrigger != tc.trigger || d.calls != tc.calls || !tc.excluded && m.Body != "Орфей, привет" {
+				t.Fatal(err, m, d.calls)
+			}
+		})
+	}
+}

@@ -1,0 +1,97 @@
+package dialog
+
+import (
+	"context"
+	"encoding/json/v2"
+	"errors"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/orpheus-agents/orpheus-telegram/internal/config"
+	"github.com/orpheus-agents/orpheus-telegram/internal/localize"
+	"github.com/orpheus-agents/orpheus-telegram/internal/store"
+	"github.com/orpheus-agents/orpheus-telegram/internal/store/db"
+	"github.com/orpheus-agents/orpheus-telegram/internal/telegram"
+)
+
+type VoiceWorker struct {
+	Router     *telegram.Router
+	Slots      chan struct{}
+	Transcribe func(context.Context, []byte) (string, error)
+}
+
+type recording struct {
+	FileID    string
+	Seconds   int
+	Size      int64
+	Addressed bool
+}
+
+func (x *Executor) processVoice(ctx context.Context, s State, m db.Message) (State, error) {
+	var v recording
+	var selected, allowed bool
+	if x.Voice != nil && m.AuthorID != nil && json.Unmarshal(m.PendingVoice, &v) == nil {
+		selected, allowed = x.Voice.Router.VoiceAccess(s.Workflow, config.Topic{ChatID: s.ChatID, TopicID: s.TopicID}, config.Sender{ID: *m.AuthorID, IsBot: m.IsBot}, v.Addressed)
+	}
+	w := x.Policies[s.Workflow].Workflow
+	result := db.FinishVoiceParams{DialogID: s.ID, Seq: m.Seq, PendingVoice: m.PendingVoice, Excluded: true}
+	var notice localize.Key
+	if selected {
+		// Never occupy a database connection or queue up workers behind a slow provider.
+		select {
+		case x.Voice.Slots <- struct{}{}:
+		default:
+			return s, nil
+		}
+		text, err := x.recognize(ctx, v, w)
+		<-x.Voice.Slots
+		if ctx.Err() != nil {
+			return s, ctx.Err()
+		}
+		if err == nil {
+			result.Excluded = false
+			result.VoiceSeconds = v.Seconds
+			result.Body = text
+			if m.Body != "" {
+				result.Body = m.Body + "\n" + text
+			}
+			result.ReplyContext = m.ReplyContext
+			result.IsTrigger = allowed && x.Voice.Router.VoiceTrigger(s.Workflow, text, v.Addressed, len(m.ForwardOrigin) > 0)
+		} else if allowed && v.Addressed {
+			notice = localize.VoiceFailed
+			if errors.Is(err, telegram.ErrTooLarge) {
+				notice = localize.VoiceLimit
+			}
+		}
+	}
+	return x.locked(ctx, s.ID, func(q *db.Queries, current *State) error {
+		if current.Generation != s.Generation {
+			return nil
+		}
+		n, err := q.FinishVoice(ctx, result)
+		if err != nil || n == 0 {
+			return err
+		}
+		store.Wake(&current.Dialog, time.Now())
+		if err := current.notice(ctx, q, x.Catalog, notice, "rejection", uuid.New(), uuid.Nil); err != nil {
+			return err
+		}
+		return store.Prune(ctx, q, current.Dialog, w.InitialContextTokens, time.Now())
+	})
+}
+
+func (x *Executor) recognize(ctx context.Context, v recording, w config.Workflow) (string, error) {
+	if v.Seconds <= 0 || v.Seconds > int(w.Voice.MaxDuration/time.Second) || v.Size > min(w.Files.MaxFileBytes, 20<<20) {
+		return "", telegram.ErrTooLarge
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	audio, err := x.Telegram.Download(ctx, v.FileID, v.Size, w.Files.MaxFileBytes)
+	if err != nil {
+		return "", err
+	}
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	return x.Voice.Transcribe(ctx, audio)
+}

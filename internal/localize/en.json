@@ -1,6 +1,8 @@
 {
   "show_ids": "{{if .UserID}}User ID: {{.UserID}}\n{{end}}Chat ID: {{.ChatID}}{{if .TopicID}}\nTopic ID: {{.TopicID}}{{end}}",
   "help": "/id — Show user, chat and topic IDs\n/help — List commands\n/status — Show the profile, run status and token usage\n/stop — Stop the current run and keep the conversation\n/new — Stop the current run and start a fresh conversation",
+  "voice_failed": "I couldn’t transcribe the recording. Please send your request as text.",
+  "voice_limit": "The recording is too long or too large. Please send a shorter one.",
   "voice": "I can’t process voice messages yet. Please send your request as text.",
   "new_dialog": "The conversation has been reset. Send your next request to start a new session.",
   "stopping": "I’ve requested a stop. The conversation will be kept.",

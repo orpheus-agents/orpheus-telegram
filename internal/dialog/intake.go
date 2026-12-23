@@ -42,6 +42,8 @@ func NewInbox(pool *pgxpool.Pool, bot telego.User, workflows []config.Workflow, 
 	return in, nil
 }
 
+func (in *Inbox) Router() *telegram.Router { return in.router }
+
 func (in *Inbox) Cursor(ctx context.Context) (telegram.Cursor, error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
