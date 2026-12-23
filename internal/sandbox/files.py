@@ -80,8 +80,10 @@ def curl(proxy, url, data, timeout, limit):
     if any(re.search(r'[\x00-\x1f\x7f"\\]', v) for v in options.values()):
         raise HookError("invalid connection settings")
     config = "".join(f'{k} = "{v}"\n' for k, v in options.items()).encode()
+    # Only parse the origin response. A proxy also sends a status for CONNECT.
     args = ["curl", "-q", "--config", "-", "--silent", "--globoff", "--noproxy", "",
-            "--proto", "=https,http", "--max-time", str(timeout), "--include"]
+            "--proto", "=https,http", "--max-time", str(timeout), "--include",
+            "--suppress-connect-headers"]
     try:
         process = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                    stderr=subprocess.DEVNULL, env={})
@@ -115,11 +117,12 @@ class Telegram:
         if not re.fullmatch(r"[0-9]+:[a-zA-Z0-9_-]+", self.token):
             raise ValueError()
         proxy = os.getenv("TELEGRAM_PROXY_URL")
-        self.socks = None
-        if proxy and urllib.parse.urlsplit(proxy).scheme in ("socks5", "socks5h"):
+        self.curl_proxy = None
+        # urllib sends CONNECT in cleartext even when the proxy needs TLS.
+        if proxy and urllib.parse.urlsplit(proxy).scheme in ("https", "socks5", "socks5h"):
             if not urllib.parse.urlsplit(proxy).hostname:
-                raise HookError("invalid SOCKS proxy")
-            self.socks = proxy
+                raise HookError("invalid proxy")
+            self.curl_proxy = proxy
             return
         proxies = {"https": proxy, "http": proxy} if proxy else {}
         self.http = urllib.request.build_opener(NoRedirect(), urllib.request.ProxyHandler(proxies))
@@ -127,8 +130,8 @@ class Telegram:
     def api(self, method, **params):
         url = self.base + "/bot" + self.token + "/" + method
         body = urllib.parse.urlencode(params).encode()
-        if self.socks:
-            data = json.loads(curl(self.socks, url, body, 20, 65536))
+        if self.curl_proxy:
+            data = json.loads(curl(self.curl_proxy, url, body, 20, 65536))
         else:
             with self.http.open(url, body, timeout=20) as response:
                 data = json.loads(response.read(65536))
@@ -146,8 +149,8 @@ class Telegram:
         if "\\" in path or any(part in ("", ".", "..") for part in path.split("/")):
             raise ValueError()
         url = self.base + "/file/bot" + self.token + "/" + urllib.parse.quote(path, safe="/")
-        if self.socks:
-            payload = curl(self.socks, url, None, 30, limit)
+        if self.curl_proxy:
+            payload = curl(self.curl_proxy, url, None, 30, limit)
             for size in (item["size"], info.get("file_size")):
                 if size and size != len(payload):
                     raise ValueError()

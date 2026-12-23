@@ -23,3 +23,17 @@ caches per UID and GID pair. Changing either ID starts with fresh caches.
 Docker Compose defaults to 1000:1000 when run directly. To use your Linux
 IDs, run `export ORPHEUS_UID=$(id -u) ORPHEUS_GID=$(id -g)` before building
 and running the containers.
+
+## Verify a release
+
+After the tag workflow publishes the image, check Docker Hub before
+updating deployment examples. Set `version` to the tag without the leading
+`v`. Confirm that both Linux architectures are present and that the image
+revision matches the tagged commit.
+
+```sh
+image="retailcrm/orpheus-telegram:${version:?set version}"
+docker buildx imagetools inspect "$image"
+docker pull "$image"
+test "$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$image")" = "$(git rev-parse "v$version^{commit}")"
+```
