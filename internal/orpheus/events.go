@@ -25,10 +25,13 @@ func (c *Client) FindRun(ctx context.Context, op Operation) (*api.Run, error) {
 		return nil, errors.New("invalid run lookup")
 	}
 	key := op.Key.String()
-	// Operations and session snapshots persisted before workflow namespaces
-	// have no namespace field. Their sessions belong to the original namespace.
-	namespace := cmp.Or(op.Namespace, "telegram")
-	res, err := c.api.ListAllRuns(ctx, &api.ListAllRunsParams{Namespace: &namespace, ExternalKey: &op.ExternalKey, InputFingerprint: &key, Limit: new(2)})
+	var res *http.Response
+	var err error
+	if op.SessionID != uuid.Nil {
+		res, err = c.api.ListRuns(ctx, op.SessionID, &api.ListRunsParams{InputFingerprint: &key, Limit: new(2)})
+	} else {
+		res, err = c.api.ListAllRuns(ctx, &api.ListAllRunsParams{Namespace: op.Namespace, ExternalKey: &op.ExternalKey, InputFingerprint: &key, Limit: new(2)})
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -38,6 +41,9 @@ func (c *Client) FindRun(ctx context.Context, op Operation) (*api.Run, error) {
 		Items      []api.Run      `json:"items"`
 		NextCursor jsontext.Value `json:"next_cursor"`
 	}](res)
+	if e, ok := errors.AsType[*Error](err); ok && op.SessionID != uuid.Nil && e.Status == http.StatusNotFound && e.Code == "session_not_found" {
+		return nil, nil
+	}
 	if err != nil {
 		return nil, err
 	}

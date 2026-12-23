@@ -3,9 +3,9 @@
 New Orpheus sessions use `telegram/<workflow-id>`, for example
 `telegram/common`. The external key stays
 `<bot-id>/<workflow-id>/<chat-id>/<topic-id>/<generation>`.
-Existing sessions keep their original namespace, including `telegram`.
-Use both namespaces when searching across the upgrade. The connector
-stores the namespace for retries and cancellation, including after a restart.
+If the session ID is known, the connector looks up an unconfirmed run
+by its input fingerprint within that session. For an unconfirmed session
+creation it uses the workflow namespace, external key and fingerprint.
 
 The first request selects a profile and sandbox template. A tag can
 override either the profile alone or both values.

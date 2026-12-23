@@ -14,14 +14,13 @@ import (
 // creates a session. An absent run ID in a known session starts a run.
 type Operation struct {
 	Key              uuid.UUID
-	Namespace        string
+	Namespace        *string
 	ExternalKey      string
 	SessionID, RunID uuid.UUID
 	Body             []byte
 }
 
 type Input struct {
-	Namespace        string
 	ExternalKey      string
 	SessionID, RunID uuid.UUID
 	Target           config.TagTarget
@@ -40,7 +39,7 @@ func Prepare(w config.Workflow, in Input, limit int) (Operation, error) {
 	if in.ExternalKey == "" || len(in.Messages) == 0 || len(in.Messages) > 256 {
 		return Operation{}, errors.New("invalid admission input")
 	}
-	op := Operation{Key: uuid.New(), Namespace: in.Namespace, ExternalKey: in.ExternalKey, SessionID: in.SessionID, RunID: in.RunID}
+	op := Operation{Key: uuid.New(), ExternalKey: in.ExternalKey, SessionID: in.SessionID, RunID: in.RunID}
 	messages := make([]api.TextMessage, len(in.Messages))
 	for i, text := range in.Messages {
 		if text == "" {
@@ -74,9 +73,9 @@ func Prepare(w config.Workflow, in Input, limit int) (Operation, error) {
 		if len(w.Services) > 0 {
 			sandbox.Services = &w.Services
 		}
-		op.Namespace = "telegram/" + w.ID
+		op.Namespace = new("telegram/" + w.ID)
 		req = api.CreateSession{
-			Namespace: &op.Namespace, ExternalKey: &in.ExternalKey, AllowMultipleRuns: new(true),
+			Namespace: op.Namespace, ExternalKey: &in.ExternalKey, AllowMultipleRuns: new(true),
 			InputFingerprint: &fingerprint, Messages: messages, Services: &services, Env: &env,
 			Configuration: api.ConfigurationInput{
 				Agent:   api.AgentInput{Profile: in.Target.Profile, Instructions: &w.Instructions},

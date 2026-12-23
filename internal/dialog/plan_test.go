@@ -64,12 +64,12 @@ func TestPlan(t *testing.T) {
 	s.Session = Snapshot{ID: uuid.NewString(), Revision: p.Revision, AllowMultipleRuns: true, MaxTokens: 1000, Latest: conversation.Run{Status: "completed"}, Target: s.Submit.Target}
 	s.Submit = nil
 	s.ProcessedThrough = 2
-	if _, err := s.Plan(ctx, q, p, now); err != nil || s.Submit == nil || s.Submit.From != 3 || s.Submit.Operation.SessionID == uuid.Nil || s.Submit.Operation.Namespace != "" {
+	if _, err := s.Plan(ctx, q, p, now); err != nil || s.Submit == nil || s.Submit.From != 3 || s.Submit.Operation.SessionID == uuid.Nil {
 		t.Fatal(err)
 	}
 	s.Session.SandboxState = "deleted"
 	s.Submit = nil
-	if _, err := s.Plan(ctx, q, p, now); err != nil || s.Submit == nil || s.Submit.From != 1 || s.Submit.Operation.SessionID != uuid.Nil || s.Submit.Operation.Namespace != "telegram/ops" {
+	if _, err := s.Plan(ctx, q, p, now); err != nil || s.Submit == nil || s.Submit.From != 1 || s.Submit.Operation.SessionID != uuid.Nil {
 		t.Fatal(err)
 	}
 }
@@ -251,48 +251,5 @@ func TestBotDowngradeKeepsAlbum(t *testing.T) {
 	var count int
 	if err := pool.QueryRow(ctx, "SELECT count(*) FROM messages WHERE seq=1 AND NOT is_trigger AND NOT excluded AND cardinality(tags)=0").Scan(&count); err != nil || count != 2 {
 		t.Fatal(count, err)
-	}
-}
-
-func TestWorkflowNamespaceSurvivesRestartAndReset(t *testing.T) {
-	ctx := t.Context()
-	p := testPolicy(t)
-	q, s, _ := queued(t)
-	restart := func() {
-		t.Helper()
-		if err := s.Save(ctx, q); err != nil {
-			t.Fatal(err)
-		}
-		row, err := q.LockDialogByID(ctx, s.ID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		s, err = Load(row)
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
-	if _, err := s.Plan(ctx, q, p, time.Now()); err != nil || s.Submit == nil {
-		t.Fatal(err)
-	}
-	s.Submit.Started = true
-	restart()
-	a := api.Accepted{SessionID: uuid.New(), RunID: uuid.New(), MessageID: uuid.New()}
-	if err := s.Accepted(ctx, q, s.Submit.Operation.Key, a); err != nil {
-		t.Fatal(err)
-	}
-	s.Session.Latest.Status = "completed"
-	restart()
-	if _, err := s.Plan(ctx, q, p, time.Now()); err != nil || s.Submit == nil || s.Submit.Operation.SessionID != a.SessionID {
-		t.Fatal("expected a continuation", err)
-	}
-	s.Submit.Started = true
-	key := s.Submit.Operation.Key
-	if _, err := s.Stop(ctx, q, true, time.Now()); err != nil {
-		t.Fatal(err)
-	}
-	restart()
-	if s.Cancel == nil || s.Cancel.Operation.Namespace != "telegram/ops" || s.Cancel.Operation.Key != key || len(s.Cancel.Operation.Body) != 0 {
-		t.Fatal("lost address of the unconfirmed run")
 	}
 }

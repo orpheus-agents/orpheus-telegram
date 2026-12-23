@@ -28,7 +28,6 @@ type State struct {
 
 type Snapshot struct {
 	conversation.Session
-	Namespace            string
 	Target               config.TagTarget
 	SandboxID, Workspace string
 	RunTokens            int64
