@@ -79,8 +79,8 @@ does not. Text in code blocks, inline code and quotations supplies no
 mentions, names or profile tags.
 
 Set `start_on_mention: false` to invoke on every supported message from
-an authorized sender. Voice messages never start a run. A direct voice
-request from an authorized sender gets a notice.
+an authorized sender. [Voice selection](WORKFLOWS.md#voice-messages) still
+applies first. With voice disabled, authorized direct requests get a notice.
 
 Commands addressed to another bot are ignored. Only `/id` is available
 outside a route. Forwarding or editing a message cannot execute a command.
@@ -88,7 +88,7 @@ A reply creates no separate dialog. A reply across topics in the same forum
 uses the destination topic's permissions. A reference to the topic
 creation event alone does not count as a reply to the bot.
 
-A same-topic reply can include the original author, up to 1,024 characters
+An ordinary same-topic reply can include the original author, up to 1,024 characters
 of text or caption, and a media description in `reply_context`. The quote
 counts toward the context budget. If the request would exceed the token
 or byte limit, the connector tries again without quotes. It never triggers commands, chooses a
