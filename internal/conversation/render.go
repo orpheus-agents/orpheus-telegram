@@ -80,7 +80,7 @@ func Render(rows []db.Message, b Batch, clarify bool, files map[int64]string) ([
 
 // Prefix every Markdown line, including blank lines, so text cannot
 // introduce another top-level section in a combined clarification.
-var quoteLines = strings.NewReplacer("\r\n", "\n> ", "\r", "\n> ", "\n", "\n> ")
+var quoteLines = strings.NewReplacer("\r\n", "\r\n> ", "\r", "\r> ", "\n", "\n> ")
 
 func document(metadata any, text string) (string, error) {
 	data, err := yaml.Marshal(metadata)

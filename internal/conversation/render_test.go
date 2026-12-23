@@ -68,8 +68,14 @@ func TestRenderClarification(t *testing.T) {
 	}
 	var meta struct{ Messages []header }
 	body := splitDocument(t, messages[0], &meta)
-	if body != "### 1. discussion\n\n> discussion\n> \n> ### 2. request\n> ---\n\n### 2. request\n\n> caption\n\n### 3. discussion\n\n> " {
+	if body != "### 1. discussion\n\n> discussion\r\n> \n> ### 2. request\r> ---\n\n### 2. request\n\n> caption\n\n### 3. discussion\n\n> " {
 		t.Fatalf("%q", body)
+	}
+	first, _, found := strings.Cut(body, "\n\n### 2. request\n\n")
+	first = strings.TrimPrefix(first, "### 1. discussion\n\n> ")
+	restored := strings.NewReplacer("\n> ", "\n", "\r> ", "\r").Replace(first)
+	if !found || restored != rows[0].Body {
+		t.Fatalf("restored %q, want %q", restored, rows[0].Body)
 	}
 	if len(meta.Messages) != 3 {
 		t.Fatal(meta.Messages)
