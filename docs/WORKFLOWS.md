@@ -116,3 +116,8 @@ one per dialog. Later requests in that dialog wait for earlier speech.
 The transcript stays in PostgreSQL under the usual history limits.
 A crash before saving it can cause a second billable request. Use
 `/stop` to cancel pending work or `/new` to discard the dialog.
+
+With `show_transcription: true`, the connector sends a silent reply to
+each admitted voice request. The localized heading and expandable quote
+are visible to everyone in the chat. The connector skips discussion,
+forwards and quoted recordings. A failed preview never blocks the answer.

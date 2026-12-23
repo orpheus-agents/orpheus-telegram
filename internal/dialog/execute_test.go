@@ -384,6 +384,12 @@ func TestTerminalDuringLookup(t *testing.T) {
 func TestLateAcceptanceAfterRevisionChange(t *testing.T) {
 	ctx := t.Context()
 	x, s := dispatchFixture(t)
+	p := x.Policies["ops"]
+	p.Workflow.Voice = config.Voice{Mode: "addressed", ShowTranscription: true}
+	x.Policies["ops"] = p
+	if _, err := x.DB.Exec(ctx, "UPDATE messages SET voice_seconds=5 WHERE seq=1"); err != nil {
+		t.Fatal(err)
+	}
 	sid, rid, key := uuid.New(), uuid.New(), uuid.New()
 	s.Submit = &Submission{Operation: orpheus.Operation{Key: key, ExternalKey: "old"}, Batch: conversation.Batch{First: 1, Through: 1}, Revision: "old", Started: true}
 	if err := s.Save(ctx, db.New(x.DB)); err != nil {
@@ -412,7 +418,7 @@ func TestLateAcceptanceAfterRevisionChange(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err = x.Step(ctx, s.ID)
-	if err != nil || got.Session.ID != sid.String() || got.Submit != nil {
+	if err != nil || got.Session.ID != sid.String() || got.Submit != nil || len(got.Display) != 1 || got.Display[0] != (Transcript{ID: 1, Seconds: 5, Text: "text"}) {
 		t.Fatal(err)
 	}
 }

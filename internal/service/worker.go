@@ -43,6 +43,7 @@ type workers struct {
 	orphan                *dialog.Executor
 	group                 sync.WaitGroup
 	steps, streams, sends sync.Map
+	displays              sync.Map // One cancel function per admitted batch.
 	outbound              outbound
 	wake                  chan struct{}
 }
@@ -180,7 +181,7 @@ func (w *workers) schedule(ctx context.Context) error {
 			if s.ID == 0 || op.Err() != nil {
 				return
 			}
-			if b, ok := w.bots[s.BotID]; ok && err == nil && s.Display.First > 0 {
+			if b, ok := w.bots[s.BotID]; ok && err == nil && len(s.Display) > 0 {
 				w.group.Go(func() { w.display(ctx, b, s) })
 			}
 			if err == nil && s.StartedRun {
@@ -320,6 +321,14 @@ func typing(ctx context.Context, client transport, topic config.Topic) {
 // interrupt runs only after a committed /stop, /new or membership reset.
 // Cancel local network calls before reconciling their durable outcome.
 func (w *workers) interrupt(id int64, reset bool) {
+	if reset {
+		w.displays.Range(func(k, v any) bool {
+			if k.(*dialog.State).ID == id {
+				v.(context.CancelFunc)()
+			}
+			return true
+		})
+	}
 	for _, work := range []*sync.Map{&w.steps, &w.streams, &w.sends} {
 		if work == &w.sends && !reset {
 			continue
@@ -332,25 +341,20 @@ func (w *workers) interrupt(id int64, reset bool) {
 }
 
 // Display runs independently from final delivery. Check generation before
-// each part, including when a reset raced the initial history lookup.
+// each part, including when a reset raced the initial registration.
 func (w *workers) display(ctx context.Context, b bot, s dialog.State) {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
+	w.displays.Store(&s, cancel)
+	defer w.displays.Delete(&s)
 	q := db.New(w.pool)
-	rows, err := q.NewMessages(ctx, db.NewMessagesParams{DialogID: s.ID, ProcessedThrough: s.Display.First - 1, Through: s.Display.Through})
-	if err != nil {
-		return
-	}
-	for _, m := range rows {
-		if m.VoiceSeconds == 0 || !m.IsTrigger || len(m.ForwardOrigin) != 0 {
-			continue
-		}
-		telegram.Transcript(b.executor.Catalog, m.VoiceSeconds, m.Body, func(body string, offset int) bool {
+	for _, m := range s.Display {
+		telegram.Transcript(b.executor.Catalog, m.Seconds, m.Text, func(body string, offset int) bool {
 			ok, err := q.CurrentGeneration(ctx, db.CurrentGenerationParams{ID: s.ID, Generation: s.Generation})
 			if err != nil || !ok {
 				return false
 			}
-			_, err = b.client.Send(ctx, config.Topic{ChatID: s.ChatID, TopicID: s.TopicID}, body, telegram.SendOptions{Silent: true, ReplyTo: &m.TelegramMessageID, QuoteOffset: offset})
+			_, err = b.client.Send(ctx, config.Topic{ChatID: s.ChatID, TopicID: s.TopicID}, body, telegram.SendOptions{Silent: true, ReplyTo: &m.ID, QuoteOffset: offset})
 			return err == nil
 		})
 	}

@@ -17,9 +17,15 @@ import (
 	"github.com/orpheus-agents/orpheus-telegram/internal/store/db"
 )
 
+type Transcript struct {
+	ID      int64
+	Seconds int
+	Text    string
+}
+
 type State struct {
-	Display    conversation.Batch // Only returned to the worker on first admission.
-	StartedRun bool               // Set only by a new admission, never restored from storage.
+	Display    []Transcript // Only returned to the worker on first admission.
+	StartedRun bool         // Set only by a new admission, never restored from storage.
 	voice      *db.Message
 	verify     *followUp // Derived from persisted clarification rows on each planning pass.
 	db.Dialog

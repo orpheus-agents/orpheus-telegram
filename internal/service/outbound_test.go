@@ -634,3 +634,53 @@ func TestStopSnapshotBeforeStreamExit(t *testing.T) {
 		})
 	}
 }
+
+type transcriptBot struct{ *blockedBot }
+
+func (b transcriptBot) Send(ctx context.Context, _ config.Topic, text string, opts telegram.SendOptions) (int64, error) {
+	if !opts.Silent || opts.ReplyTo == nil || *opts.ReplyTo != 1 || opts.QuoteOffset == 0 {
+		return 0, errors.New("bad options")
+	}
+	b.entered <- text
+	select {
+	case <-ctx.Done():
+		return 0, ctx.Err()
+	case <-b.release:
+		return 0, errors.New("missing original")
+	}
+}
+
+func TestInterruptTranscript(t *testing.T) {
+	for _, mode := range []string{"reset", "failure", "stale"} {
+		w, tg, rows := fixture(t)
+		b := w.bots[9]
+		b.client = transcriptBot{tg}
+		s := dialog.State{Dialog: rows[0], Display: []dialog.Transcript{{ID: 1, Seconds: 5, Text: strings.Repeat("x", 9100)}}}
+		if mode == "stale" {
+			s.Generation++
+			close(tg.release)
+		}
+		done := make(chan struct{})
+		w.group.Go(func() { defer close(done); w.display(t.Context(), b, s) })
+		if mode != "stale" {
+			select {
+			case <-tg.entered:
+			case <-time.After(3 * time.Second):
+				t.Fatal("no transcript")
+			}
+			if mode == "reset" {
+				w.interrupt(s.ID, true)
+			} else {
+				close(tg.release)
+			}
+		}
+		select {
+		case <-done:
+		case <-time.After(3 * time.Second):
+			t.Fatal("blocked transcript", mode)
+		}
+		if len(tg.entered) > 0 {
+			t.Fatal("unexpected part", mode)
+		}
+	}
+}
