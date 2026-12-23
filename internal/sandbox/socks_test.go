@@ -132,7 +132,7 @@ func TestSOCKSHook(t *testing.T) {
 			const ok = "200 OK\r\nConnection: close\r\n\r\n"
 			switch r.Method + " " + r.URL.Path {
 			case "POST /bot12:private/getMe":
-				return ok + `{"ok":true,"result":{"id":12}}`
+				return "100 Continue\r\n\r\nHTTP/1.1 " + ok + `{"ok":true,"result":{"id":12}}`
 			case "POST /bot12:private/getFile":
 				return ok + fmt.Sprintf(`{"ok":true,"result":{"file_path":"docs/%s"}}`, r.FormValue("file_id"))
 			case "GET /file/bot12:private/docs/good":
@@ -140,7 +140,7 @@ func TestSOCKSHook(t *testing.T) {
 			case "GET /file/bot12:private/docs/big":
 				return ok + "oversize"
 			case "GET /file/bot12:private/docs/moved":
-				return "302 Found\r\nLocation: /file/bot12:private/docs/good\r\n\r\n"
+				return "302 Found\r\nLocation: /file/bot12:private/docs/good\r\n\r\nredirect body larger than the budget"
 			default:
 				t.Error("unexpected API request")
 				return "404 Not Found\r\n\r\n"
@@ -168,6 +168,10 @@ func TestSOCKSDiagnostics(t *testing.T) {
 	proxy := socksFixture(t, true, func(*http.Request) string { return "401 Unauthorized\r\n\r\nprivate" })
 	const prefix = "Telegram input preparation failed at "
 	socksHook(t, proxy, m, prefix+"getMe (HTTP 401)")
+	oversized := socksFixture(t, true, func(*http.Request) string {
+		return "503 Unavailable\r\n\r\n" + strings.Repeat("x", 65537)
+	})
+	socksHook(t, oversized, m, prefix+"getMe (HTTP 503)")
 	socksHook(t, proxy+"\nurl=private", m, prefix+"getMe (invalid connection settings)")
 	socksHook(t, "socks5://tester:private@127.0.0.1:0", m, prefix+"getMe (curl exit 7)")
 }

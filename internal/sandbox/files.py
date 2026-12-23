@@ -46,6 +46,32 @@ class HookError(Exception):
     """Only fixed labels and numeric status codes are safe to report."""
 
 
+def read_response(stream, limit):
+    # curl decodes the body. Read only the status and skip bounded headers,
+    # including interim responses such as 100 Continue.
+    remaining = 65536
+    while True:
+        line = stream.readline(remaining + 1)
+        if not line:
+            return None  # Report curl's exit code on connection failure.
+        match = re.match(rb"HTTP/\S+ ([0-9]{3})\b", line)
+        if not match:
+            raise HookError("invalid HTTP response")
+        status = int(match[1])
+        if not 100 <= status <= 200:
+            raise HookError(f"HTTP {status}")
+        while line not in (b"\r\n", b"\n"):
+            remaining -= len(line)
+            if not line or remaining <= 0:
+                raise HookError("invalid HTTP headers")
+            line = stream.readline(remaining + 1)
+        if status == 200:
+            body = stream.read(limit + 1)
+            if len(body) > limit:
+                raise TooLarge()
+            return body
+
+
 def curl(proxy, url, data, timeout, limit):
     # Keep both credentials out of argv, the child environment and files.
     options = {"proxy": proxy, "url": url}
@@ -55,7 +81,7 @@ def curl(proxy, url, data, timeout, limit):
         raise HookError("invalid connection settings")
     config = "".join(f'{k} = "{v}"\n' for k, v in options.items()).encode()
     args = ["curl", "-q", "--config", "-", "--silent", "--globoff", "--noproxy", "",
-            "--proto", "=https,http", "--max-time", str(timeout), "--write-out", "%{http_code}"]
+            "--proto", "=https,http", "--max-time", str(timeout), "--include"]
     try:
         process = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                    stderr=subprocess.DEVNULL, env={})
@@ -65,21 +91,16 @@ def curl(proxy, url, data, timeout, limit):
         try:
             process.stdin.write(config)
             process.stdin.close()
-            # Bound even chunked responses. curl appends the three status digits.
-            result = process.stdout.read(limit + 4)
-            if len(result) > limit + 3:
-                raise TooLarge()
+            result = read_response(process.stdout, limit)
             code = process.wait()
         finally:
             if process.poll() is None:
                 process.kill()
     if code != 0:
         raise HookError(f"curl exit {code}")
-    if len(result) < 3 or not result[-3:].isdigit():
+    if result is None:
         raise HookError("invalid HTTP response")
-    if result[-3:] != b"200":
-        raise HookError(f"HTTP {int(result[-3:])}")
-    return result[:-3]
+    return result
 
 
 class Telegram:

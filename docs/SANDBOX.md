@@ -27,7 +27,10 @@ batch budget. It rejects redirects.
 Each attachment has a result in
 `.orpheus/telegram/<batch>/<message_id>.json` under the workspace.
 Read its `path` for the local file or `skipped` for the reason it is
-unavailable. The original filename is metadata. Never use it as a path.
+unavailable. HTTP failures and redirects produce `file unavailable`.
+If the declared size or the successful download exceeds its allowance,
+the hook records `file or batch size limit exceeded`. A timeout on the
+batch produces `batch deadline reached`. The original filename is metadata. Never use it as a path.
 
 ## Files sent during a run
 
