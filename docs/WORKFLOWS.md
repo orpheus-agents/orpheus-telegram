@@ -79,15 +79,40 @@ on the first non-deleted item, even if a later caption triggered the run.
 
 ## Voice messages
 
-This step validates settings only. Live processing is pending.
+Choose which native voice messages the connector can send to OpenAI.
+Ordinary audio files still follow the [file settings](FILES.md).
+
+```yaml
+voice:
+  mode: allowed
+  max_duration: 10m
+  show_transcription: false
+```
 
 | `voice.mode` | Recordings selected for transcription |
 | --- | --- |
 | `disabled` (default) | None |
-| `addressed` | Authorized direct messages, explicit group requests and recordings requested by text reply |
+| `addressed` | Authorized direct messages, explicit group requests |
 | `allowed` | Also group recordings from people in `allowed_user_ids`. Group routes require a nonempty list |
 | `all` | Also every other identified human speaker in the routed group or topic |
 
 `voice.max_duration` defaults to `10m`. `voice.show_transcription` defaults
 to `false`. Enabling voice requires an [application key](PROCESS.md#transcription).
 Selection never grants permission to start a run.
+
+In a group, reply to the bot or address it in a caption. In `allowed` and
+`all`, the connector also checks the opening words for a configured name.
+Ordinary discussion goes into the next request within the history budget.
+Check Telegram privacy mode if the bot receives only replies and commands.
+In `all`, restrict `allowed_user_ids` to limit who can start a run. An
+empty group list lets every human participant invoke the agent.
+
+Typed caption tags can select a profile on the first request. Speech
+cannot execute commands or change profiles.
+
+The connector processes Ogg/Opus, MP3 and M4A in memory up to the smaller
+of `files.max_file_bytes` and 20 MiB. It processes four recordings at once,
+one per dialog. Later requests in that dialog wait for earlier speech.
+The transcript stays in PostgreSQL under the usual history limits.
+A crash before saving it can cause a second billable request. Use
+`/stop` to cancel pending work or `/new` to discard the dialog.

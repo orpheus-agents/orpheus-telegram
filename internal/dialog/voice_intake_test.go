@@ -46,12 +46,20 @@ func TestVoiceBeforeQuestion(t *testing.T) {
 		next := voiceMessage(2, 7)
 		next.Voice, next.Text = nil, "Орфей, когда релиз?"
 		acceptMessage(t, in, next)
+		if err := Recover(ctx, x.DB, func(int64) *Executor { return x }); err != nil {
+			t.Fatal(err)
+		}
+		cursor, err := in.Cursor(ctx)
+		if err != nil || cursor.Offset != 3 || d.calls != 0 {
+			t.Fatal(cursor, err, d.calls)
+		}
 		row := voiceRow(t, x, m)
 		if tc.want > 0 {
-			if _, err := x.Step(ctx, row.ID); err != nil {
-				t.Fatal(err)
+			pending, err := db.New(x.DB).FirstVoice(ctx, row.ID)
+			if err != nil || pending.TelegramMessageID != 1 {
+				t.Fatal(pending, err)
 			}
-			if err := Recover(ctx, x.DB, func(int64) *Executor { return x }); err != nil {
+			if _, err := x.Step(ctx, row.ID); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -63,7 +71,7 @@ func TestVoiceBeforeQuestion(t *testing.T) {
 			t.Fatal(err)
 		}
 		body := string(s.Submit.Operation.Body)
-		if d.calls != tc.want || strings.Count(body, "Релиз в пятницу") != tc.want || !strings.Contains(body, next.Text) || tc.want > 0 && (!strings.Contains(body, "source: voice") || !strings.Contains(body, "role: discussion") || !strings.Contains(body, "duration_seconds: 10")) {
+		if d.calls != tc.want || strings.Count(body, "Релиз в пятницу") != tc.want || !strings.Contains(body, next.Text) || tc.want > 0 && (strings.Index(body, "Релиз в пятницу") >= strings.Index(body, next.Text) || !strings.Contains(body, "source: voice") || !strings.Contains(body, "role: discussion") || !strings.Contains(body, "duration_seconds: 10")) {
 			t.Fatal(tc, d.calls)
 		}
 	}
@@ -109,6 +117,44 @@ func TestVoicePrivateFollowup(t *testing.T) {
 	b, err := s.Plan(t.Context(), db.New(x.DB), p, time.Now())
 	if err != nil || s.Submit == nil || s.Submit.Import != nil || len(b.Tags) > 0 || s.Submit.Operation.RunID == uuid.Nil || !strings.Contains(string(s.Submit.Operation.Body), "/new #fast") {
 		t.Fatal(err, b)
+	}
+}
+
+func TestEditedVoiceCommandWithdrawsAddress(t *testing.T) {
+	ctx := t.Context()
+	x, in, d := voiceFixture(t, "addressed")
+	m := voiceMessage(1, 7)
+	m.Caption = "Орфей, first"
+	acceptMessage(t, in, m)
+	m.Caption = "/help"
+	m.CaptionEntities = []telego.MessageEntity{{Type: "bot_command", Length: 5}}
+	if err := in.Accept(ctx, []telego.Update{{UpdateID: 2, EditedMessage: m}}, telegram.Cursor{Offset: 3, LastUpdate: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	row := voiceRow(t, x, m)
+	if _, err := x.Step(ctx, row.ID); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := db.New(x.DB).RecentMessages(ctx, db.RecentMessagesParams{DialogID: row.ID, Through: 2})
+	if err != nil || d.calls != 0 || len(rows) > 0 && rows[0].IsTrigger {
+		t.Fatal(rows, d.calls, err)
+	}
+}
+
+func TestVoiceCaptionTag(t *testing.T) {
+	ctx := t.Context()
+	x, in, _ := voiceFixture(t, "allowed")
+	m := voiceMessage(1, 7)
+	m.Caption = "#fast"
+	m.CaptionEntities = []telego.MessageEntity{{Type: "hashtag", Length: 5}}
+	acceptMessage(t, in, m)
+	s, err := x.Step(ctx, voiceRow(t, x, m).ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := s.Plan(ctx, db.New(x.DB), x.Policies["ops"], time.Now())
+	if err != nil || len(b.Tags) != 1 || b.Tags[0] != "fast" {
+		t.Fatal(b, err)
 	}
 }
 

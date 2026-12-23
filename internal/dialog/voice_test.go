@@ -114,3 +114,57 @@ func TestVoiceStep(t *testing.T) {
 		})
 	}
 }
+
+func TestVoiceBatchCutoff(t *testing.T) {
+	for _, delta := range []time.Duration{time.Second, 5 * time.Second, 6 * time.Second} {
+		x, _, _ := voiceFixture(t, "allowed")
+		ctx := t.Context()
+		q := db.New(x.DB)
+		if err := q.EnsureBot(ctx, 99); err != nil {
+			t.Fatal(err)
+		}
+		key := db.EnsureDialogParams{ChatID: -1, BotID: 99, Workflow: "ops"}
+		if err := q.EnsureDialog(ctx, key); err != nil {
+			t.Fatal(err)
+		}
+		row, err := q.LockDialog(ctx, db.LockDialogParams(key))
+		if err != nil {
+			t.Fatal(err)
+		}
+		now := time.Now().Truncate(time.Second)
+		for _, m := range []db.InsertMessageParams{
+			{TelegramMessageID: 1, AuthorID: new(int64(7)), SentAt: now, IsTrigger: true, Body: "text"},
+			{TelegramMessageID: 2, AuthorID: new(int64(7)), SentAt: now.Add(delta), PendingVoice: []byte(`{"FileID":"file","Seconds":10,"Size":4}`)},
+		} {
+			if err := store.Record(ctx, q, &row, 0, m, false, now); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := store.Save(ctx, q, row); err != nil {
+			t.Fatal(err)
+		}
+		s := State{Dialog: row}
+		p := x.Policies["ops"]
+		p.Workflow.MessageBatchWindow = 5 * time.Second
+		later := now.Add(time.Minute)
+		if _, err := s.Plan(ctx, q, p, later); err != nil {
+			t.Fatal(err)
+		}
+		if delta > 5*time.Second {
+			if s.Submit == nil || s.Submit.Batch.Through != 1 || s.voice != nil {
+				t.Fatal("outside window")
+			}
+			continue
+		}
+		if s.Submit != nil || s.voice == nil {
+			t.Fatal("froze text prefix")
+		}
+		s, err = x.processVoice(ctx, s, *s.voice)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.Plan(ctx, q, p, later); err != nil || s.Submit == nil || s.Submit.Batch.Through != 2 {
+			t.Fatal("mixed batch", err)
+		}
+	}
+}
