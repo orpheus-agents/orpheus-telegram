@@ -18,7 +18,8 @@ import (
 )
 
 type State struct {
-	StartedRun bool      // Set only by a new admission, never restored from storage.
+	StartedRun bool // Set only by a new admission, never restored from storage.
+	voice      *db.Message
 	verify     *followUp // Derived from persisted clarification rows on each planning pass.
 	db.Dialog
 	Session Snapshot
