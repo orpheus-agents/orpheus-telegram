@@ -13,6 +13,7 @@ import (
 	"github.com/orpheus-agents/orpheus-telegram/internal/orpheus"
 	"github.com/orpheus-agents/orpheus-telegram/internal/telegram"
 	"github.com/orpheus-agents/orpheus-telegram/internal/telemetry"
+	"github.com/orpheus-agents/orpheus-telegram/internal/transcription"
 )
 
 // Run validates every bot and workflow before touching stored routes.
@@ -52,6 +53,14 @@ func prepare(ctx context.Context, p config.Process, catalog *localize.Catalog, p
 	if err != nil {
 		return nil, err
 	}
+	var speech *transcription.Client
+	slots := make(chan struct{}, 4)
+	if v := p.Transcription; v.Key != "" {
+		speech, err = transcription.New(v.BaseURL, v.ProxyURL, v.Key, v.Model)
+		if err != nil {
+			return nil, err
+		}
+	}
 	bots, err := telegram.Connect(ctx, p)
 	if err != nil {
 		slog.ErrorContext(ctx, "Telegram configuration failed", "reason", err.Error())
@@ -68,6 +77,9 @@ func prepare(ctx context.Context, p config.Process, catalog *localize.Catalog, p
 			return nil, err
 		}
 		x := &dialog.Executor{DB: pool, Core: core, Catalog: catalog, Routes: routes, Policies: make(map[string]dialog.Policy), Telegram: b.Client, Capacity: &dialog.Capacity{}}
+		if speech != nil {
+			x.Voice = &dialog.VoiceWorker{Router: inbox.Router(), Slots: slots, Transcribe: speech.Transcribe}
+		}
 		if box != nil {
 			x.Box = box
 		}

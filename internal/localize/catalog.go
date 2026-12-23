@@ -34,6 +34,8 @@ func Load() (*Catalog, error) {
 type Key string
 
 const (
+	VoiceFailed     Key = "voice_failed"
+	VoiceLimit      Key = "voice_limit"
 	ID              Key = "show_ids"
 	Help            Key = "help"
 	Voice           Key = "voice"

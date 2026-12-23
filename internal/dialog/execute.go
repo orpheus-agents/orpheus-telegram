@@ -16,7 +16,6 @@ import (
 	"github.com/orpheus-agents/orpheus-telegram/internal/sandbox"
 	"github.com/orpheus-agents/orpheus-telegram/internal/store"
 	"github.com/orpheus-agents/orpheus-telegram/internal/store/db"
-	"github.com/orpheus-agents/orpheus-telegram/internal/telegram"
 	api "github.com/orpheus-agents/orpheus/client"
 )
 
@@ -27,8 +26,11 @@ type Executor struct {
 	Catalog  *localize.Catalog
 	Routes   *config.Routes
 	Policies map[string]Policy
-	Telegram *telegram.Client
-	Box      interface {
+	Telegram interface {
+		Download(context.Context, string, int64, int64) ([]byte, error)
+	}
+	Voice *VoiceWorker
+	Box   interface {
 		Import(context.Context, agentbox.Target, sandbox.Manifest, sandbox.Download) error
 	}
 }
@@ -94,6 +96,7 @@ func (x *Executor) Step(ctx context.Context, id int64) (State, error) {
 
 func (x *Executor) step(ctx context.Context, id int64) (State, error) {
 	var allowed, acquired bool
+
 	now := time.Now()
 	s, err := x.locked(ctx, id, func(q *db.Queries, s *State) error {
 		s.NextActionAt = nil
@@ -166,6 +169,9 @@ func (x *Executor) step(ctx context.Context, id int64) (State, error) {
 			x.Capacity.release(id)
 		}
 		return State{}, err
+	}
+	if s.voice != nil {
+		return x.processVoice(ctx, s, *s.voice)
 	}
 	if s.verify != nil {
 		return x.verifyDelivery(ctx, s)

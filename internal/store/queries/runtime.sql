@@ -7,7 +7,10 @@ SELECT id, bot_id, chat_id, topic_id, workflow, last_seq, next_action_at,
 FROM dialogs WHERE id > sqlc.arg(after_id) ORDER BY id LIMIT 256;
 
 -- name: Ready :many
-SELECT id, bot_id FROM dialogs WHERE next_action_at <= now()
+SELECT id, bot_id, chat_id, topic_id, generation, workflow, event_cursor,
+       CASE WHEN pending_operation IS NULL AND pending_cancel IS NULL
+            THEN session_state END::jsonb AS watch_state
+FROM dialogs WHERE next_action_at <= now()
 ORDER BY next_action_at, id LIMIT 64;
 
 -- name: WakeDialog :exec

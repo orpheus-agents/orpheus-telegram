@@ -8,7 +8,7 @@ import (
 )
 
 func TestCompleteCatalogs(t *testing.T) {
-	expected := []Key{ID, Help, Voice, NewDialog, Stopping, NoRun, NoSession, Status, Conflict, ProfileRemoved, RequestRejected, TooLarge, RunTimeout, RunStopped, RunCancelled, RunFailed, SessionLost, BudgetExceeded, Undelivered}
+	expected := []Key{ID, Help, Voice, VoiceFailed, VoiceLimit, NewDialog, Stopping, NoRun, NoSession, Status, Conflict, ProfileRemoved, RequestRejected, TooLarge, RunTimeout, RunStopped, RunCancelled, RunFailed, SessionLost, BudgetExceeded, Undelivered}
 	for _, lang := range []string{"en", "ru"} {
 		t.Setenv("TELEGRAM_LANGUAGE", lang)
 		cat, err := Load()
