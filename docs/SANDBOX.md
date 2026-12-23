@@ -7,8 +7,13 @@ if the sandbox needs a proxy. The connector and the sandbox read separate
 settings. The sandbox needs Python 3. Direct connections and HTTP proxies
 use Python alone.
 
-For `socks5://` or `socks5h://`, install curl in the sandbox's system
-path. Use `socks5h://` to resolve hostnames at the proxy. The hook passes
+For `https://`, `socks5://` or `socks5h://` proxies, install curl through
+the sandbox OS package manager in `/usr/bin` or `/bin`. For an HTTPS proxy,
+check that `curl --version` lists `HTTPS-proxy`. The hook verifies the
+proxy certificate and the Telegram certificate separately. Use
+`socks5h://` to resolve hostnames at the proxy.
+
+The hook passes
 the bot and proxy URLs to curl through stdin. It ignores user curl settings
 and proxy bypass variables. If the proxy fails, the hook never retries
 directly.
@@ -16,7 +21,8 @@ directly.
 Check the `before_run` output in Orpheus if a text request fails before
 the agent starts. The hook reports the stage and a sanitized reason. For
 example, `getMe (curl exit 7)` means the connection failed. Check whether
-the sandbox can reach the proxy. For `getMe (HTTP 401)`, check the bot
+the sandbox can reach the proxy. For `getMe (curl exit 60)`, check both
+certificate chains and hostnames. For `getMe (HTTP 401)`, check the bot
 token on the service. Never share credentials or full request URLs.
 
 The hook checks the bot ID even on text-only runs. The request manifest
