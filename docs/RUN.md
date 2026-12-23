@@ -30,8 +30,9 @@ When upgrading from 0.1.0, also review bot allowlists. Add bots that only supply
    selected by the search path. The database holds private messages,
    including group discussion, so restrict access and protect backups.
 3. In Orpheus v0.24.0 or later, configure a profile, a Linux sandbox
-   template with Python 3 and the [Telegram service](SANDBOX.md). The hook
-   verifies the bot on every run, including text-only requests.
+   template with Python 3 and the [Telegram service](SANDBOX.md). The service
+   is required for every run. The hook checks the bot only when the input
+   includes files.
 4. Copy [assistant.md](../workflows/assistant.md) to
    `workflows.local/assistant.md`. Set the profile and template. Export
    the variables from [.env.dist](../.env.dist) through your environment

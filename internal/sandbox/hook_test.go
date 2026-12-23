@@ -28,12 +28,28 @@ func runHook(t *testing.T, server, root string, m Manifest, wantError bool) {
 	}
 }
 
+func TestTextHookNeedsNoTelegramClient(t *testing.T) {
+	data, err := (Manifest{Timeout: 10, BotID: 12}).Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(t.Context(), "sh", "-s")
+	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "ORPHEUS_TELEGRAM_REQUEST=" + data}
+	cmd.Stdin = strings.NewReader(BeforeRun())
+	if out, err := cmd.CombinedOutput(); err != nil || len(out) != 0 {
+		t.Fatal(err, string(out))
+	}
+}
+
 func TestHook(t *testing.T) {
+	var checks, downloads atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/bot12:private/getMe":
+			checks.Add(1)
 			_, _ = fmt.Fprint(w, `{"ok":true,"result":{"id":12}}`)
 		case "/bot12:private/getFile":
+			downloads.Add(1)
 			id := r.FormValue("file_id")
 			if id == "large" {
 				t.Error("requested known oversized file")
@@ -54,9 +70,9 @@ func TestHook(t *testing.T) {
 	root := t.TempDir()
 	m := Manifest{Timeout: 120, BotID: 12, Batch: "batch", Limit: 6}
 	runHook(t, server.URL, root, m, false)
-	m.BotID = 13
-	runHook(t, server.URL, root, m, true)
-	m.BotID = 12
+	if checks.Load() != 0 || downloads.Load() != 0 {
+		t.Fatal("text input contacted Telegram")
+	}
 	m.Files = []Attachment{
 		{1, "large", "large", 10, 8},
 		{2, "unknown", "big.mp4", 0, 6},
@@ -64,7 +80,16 @@ func TestHook(t *testing.T) {
 		{4, "good", "../../notes.json", 4, 4},
 		{5, "good", "photo.jpg", 4, 4},
 	}
+	m.BotID = 13
+	runHook(t, server.URL, root, m, true)
+	if checks.Load() != 1 || downloads.Load() != 0 {
+		t.Fatal("expected only a bot identity check on mismatch")
+	}
+	m.BotID = 12
 	runHook(t, server.URL, root, m, false)
+	if checks.Load() != 2 || downloads.Load() == 0 {
+		t.Fatal("expected one check before the file batch")
+	}
 	for i, want := range []string{"size limit", "size limit", "unavailable", "4.bin", "size limit"} {
 		data, err := os.ReadFile(filepath.Join(root, m.Reference(int64(i+1))))
 		if err != nil || !strings.Contains(string(data), want) || strings.Contains(string(data), "private") {

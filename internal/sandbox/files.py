@@ -237,6 +237,8 @@ def main():
     global stage
     stage = "manifest"
     request = json.loads(os.environ["ORPHEUS_TELEGRAM_REQUEST"])
+    if request["files"] == []:
+        return
     timeout = request["timeout_seconds"]
     deadline = time.monotonic() + timeout - min(3, timeout / 2)
     signal.signal(signal.SIGALRM, expire)
@@ -249,8 +251,6 @@ def main():
         stage = "getMe"
         if timed(deadline, lambda: api.api("getMe"))["id"] != request["bot_id"]:
             raise HookError("bot identity mismatch")
-    if not request["files"]:
-        return
     stage = "attachments"
     batch = request["batch"]
     fd = directory(batch)

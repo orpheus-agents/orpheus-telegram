@@ -165,6 +165,8 @@ func TestSOCKSHook(t *testing.T) {
 
 func TestSOCKSDiagnostics(t *testing.T) {
 	m := Manifest{BotID: 12, Timeout: 10}
+	socksHook(t, "socks5://127.0.0.1:0", m, "")
+	m.Files = []Attachment{{1, "doc", "doc.txt", 4, 4}}
 	proxy := socksFixture(t, true, func(*http.Request) string { return "401 Unauthorized\r\n\r\nprivate" })
 	const prefix = "Telegram input preparation failed at "
 	socksHook(t, proxy, m, prefix+"getMe (HTTP 401)")

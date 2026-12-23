@@ -9,8 +9,8 @@ use Python alone.
 
 For `https://`, `socks5://` or `socks5h://` proxies, install curl through
 the sandbox OS package manager in `/usr/bin` or `/bin`. For an HTTPS proxy,
-check that `curl --version` lists `HTTPS-proxy`. The hook verifies the
-proxy certificate and the Telegram certificate separately. Use
+check that `env PATH=/bin:/usr/bin curl --version` lists `HTTPS-proxy`.
+The hook verifies the proxy certificate and the Telegram certificate separately. Use
 `socks5h://` to resolve hostnames at the proxy.
 
 The hook passes
@@ -18,15 +18,22 @@ the bot and proxy URLs to curl through stdin. It ignores user curl settings
 and proxy bypass variables. If the proxy fails, the hook never retries
 directly.
 
-Check the `before_run` output in Orpheus if a text request fails before
-the agent starts. The hook reports the stage and a sanitized reason. For
+Check the `before_run` output in Orpheus if file preparation fails.
+The hook reports the stage and a sanitized reason. For
 example, `getMe (curl exit 7)` means the connection failed. Check whether
-the sandbox can reach the proxy. For `getMe (curl exit 60)`, check both
-certificate chains and hostnames. For `getMe (HTTP 401)`, check the bot
-token on the service. Never share credentials or full request URLs.
+the sandbox can reach the proxy. For curl exit 35 (TLS handshake) or 60
+(certificate verification), check both certificate chains and hostnames.
+For `getMe (HTTP 401)`, check the bot token on the service. Never share credentials or full request URLs.
 
-The hook checks the bot ID even on text-only runs. The request manifest
-contains file references and limits. It contains no credentials.
+The service is required on every run. If the file list is empty, the hook
+returns without reading bot credentials or contacting Telegram. The
+connector still checks its own token at startup. For a nonempty file list,
+including files from earlier discussion, the hook verifies the service bot
+ID once before downloading. An invalid service token may only surface when
+the first attachment arrives.
+
+The request manifest contains file references and limits. It contains
+no credentials.
 The hook enforces the declared and downloaded sizes, including the total
 batch budget. It rejects redirects.
 
