@@ -127,7 +127,7 @@ func boxes(b []byte, kind string) iter.Seq[[]byte] {
 }
 
 // Transcribe shares the caller's deadline with the preceding download.
-func (c *Client) Transcribe(ctx context.Context, audio []byte) (string, error) {
+func (c *Client) Transcribe(ctx context.Context, audio []byte, onAttempt func(first bool)) (string, error) {
 	name := filename(audio)
 	if name == "" {
 		return "", ErrFormat
@@ -145,7 +145,7 @@ func (c *Client) Transcribe(ctx context.Context, audio []byte) (string, error) {
 		return "", ErrProvider
 	}
 	for attempt := 0; ; attempt++ {
-		text, retry, err := c.send(ctx, body.Bytes(), writer.FormDataContentType())
+		text, retry, err := c.send(ctx, body.Bytes(), writer.FormDataContentType(), attempt == 0, onAttempt)
 		if ctx.Err() != nil {
 			return "", ctx.Err()
 		}
@@ -163,13 +163,19 @@ func (c *Client) Transcribe(ctx context.Context, audio []byte) (string, error) {
 	}
 }
 
-func (c *Client) send(ctx context.Context, body []byte, contentType string) (string, time.Duration, error) {
+func (c *Client) send(ctx context.Context, body []byte, contentType string, first bool, onAttempt func(bool)) (string, time.Duration, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.endpoint, bytes.NewReader(body))
 	if err != nil {
 		return "", 0, ErrProvider
 	}
 	req.Header.Set("Authorization", "Bearer "+c.key)
 	req.Header.Set("Content-Type", contentType)
+	if err := ctx.Err(); err != nil {
+		return "", 0, err
+	}
+	if onAttempt != nil {
+		onAttempt(first)
+	}
 	res, err := c.http.Do(req)
 	if err != nil {
 		return "", 0, ErrProvider

@@ -10,6 +10,9 @@ import (
 
 // Metrics belongs to one connector process. No Telegram identifiers are labels.
 type Metrics struct {
+	VoicePending                     prometheus.Gauge
+	VoiceAudio, VoiceRequests        prometheus.Counter
+	VoiceTime                        *prometheus.HistogramVec
 	Handler                          http.Handler
 	Poll                             *prometheus.GaugeVec
 	Waiting, Oldest, Active, Sampled prometheus.Gauge
@@ -31,8 +34,13 @@ func New() *Metrics {
 		return c
 	}
 	poll := prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: prefix + "last_poll_timestamp_seconds", Help: "Last successful poll and page commit, including empty polls."}, []string{"slot"})
-	r.MustRegister(poll)
+	voice := prometheus.NewHistogramVec(prometheus.HistogramOpts{Name: prefix + "voice_processing_seconds", Help: "Download and transcription time by result.", Buckets: []float64{0.25, 1, 2, 5, 10, 20, 30, 60, 120}}, []string{"result"})
+	r.MustRegister(poll, voice)
 	return &Metrics{
+		VoiceTime:     voice,
+		VoicePending:  gauge("voice_pending", "Recordings awaiting completion, including active work."),
+		VoiceRequests: counter("transcription_requests_total", "Transcription HTTP attempts including retries."),
+		VoiceAudio:    counter("voice_audio_seconds_total", "Declared recording duration at the first HTTP attempt per job."),
 		Handler:       promhttp.HandlerFor(r, promhttp.HandlerOpts{MaxRequestsInFlight: 4}),
 		Poll:          poll,
 		Waiting:       gauge("pending_inputs", "Unprocessed trigger messages."),

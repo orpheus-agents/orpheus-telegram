@@ -110,3 +110,16 @@ Connector metrics use the prefix `orpheus_telegram_`.
   Check `queue_sample_timestamp_seconds` before using the last queue sample.
 - `delivery_errors_total`, `delivery_retries_total` and `undeliverable_total`
   count failed sends, repeated attempts and retired parts of queued messages.
+
+## Voice metrics
+
+The `orpheus_telegram_` prefix also applies to these metrics.
+
+- `voice_pending` counts waiting and active recordings. Check
+  `queue_sample_timestamp_seconds` for freshness. Sampling runs every 15 seconds.
+- `transcription_requests_total` counts HTTP attempts including retries.
+- `voice_audio_seconds_total` adds the declared duration on the first HTTP
+  attempt per job. It excludes local rejections and retries. The provider
+  may still reject or fail to receive the request.
+- `voice_processing_seconds` measures download and recognition by result.
+  The labels contain no message content or Telegram identifiers.

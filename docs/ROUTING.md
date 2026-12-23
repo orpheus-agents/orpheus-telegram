@@ -100,7 +100,8 @@ to a human recording in the same topic needs its full transcript. The
 speaker does not need permission to invoke the agent. With the default
 policy, address the bot in the text. With `start_on_mention: false`, the
 reply itself suffices. The connector reuses a stored transcript from the
-original or a previous reply. Otherwise it sends the recording to OpenAI.
+original or a previous reply. Otherwise it sends the recording to the
+[configured provider](PROCESS.md#transcription).
 The request budget counts the transcript once, including when several
 requests quote it. The connector rejects a request that cannot fit it.
 

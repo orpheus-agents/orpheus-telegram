@@ -25,9 +25,12 @@ import (
 )
 
 type fakeBot struct {
-	reactions chan int64
-	sent      chan string
-	started   chan struct{}
+	voice      bool
+	transcript chan struct{}
+	downloads  atomic.Int32
+	reactions  chan int64
+	sent       chan string
+	started    chan struct{}
 }
 
 func (f *fakeBot) Poll(ctx context.Context, c telegram.Cursor) ([]telego.Update, telegram.Cursor, error) {
@@ -36,7 +39,18 @@ func (f *fakeBot) Poll(ctx context.Context, c telegram.Cursor) ([]telego.Update,
 		return nil, c, ctx.Err()
 	}
 	m := &telego.Message{MessageID: 1, Date: time.Now().Unix(), Chat: telego.Chat{ID: 7, Type: telego.ChatTypePrivate}, From: &telego.User{ID: 7}, Text: "check logs"}
+	if f.voice {
+		m.Text = ""
+		m.Voice = &telego.Voice{Duration: 3, FileSize: 4, FileID: "file"}
+	}
 	return []telego.Update{{UpdateID: 1, Message: m}}, telegram.Cursor{Offset: 2, LastUpdate: time.Now()}, nil
+}
+func (f *fakeBot) Download(_ context.Context, id string, size, limit int64) ([]byte, error) {
+	f.downloads.Add(1)
+	if id != "file" || size != 4 || limit != 100 {
+		return nil, telegram.ErrUnavailable
+	}
+	return []byte("data"), nil
 }
 func (f *fakeBot) React(ctx context.Context, chatID, messageID int64) error {
 	select {
@@ -54,6 +68,13 @@ func (f *fakeBot) Typing(context.Context, config.Topic) error {
 	return nil
 }
 func (f *fakeBot) Send(ctx context.Context, t config.Topic, body string, opts telegram.SendOptions) (int64, error) {
+	if opts.QuoteOffset > 0 {
+		if opts.Silent && opts.ReplyTo != nil && *opts.ReplyTo == 1 && strings.Contains(body, "check logs") {
+			f.transcript <- struct{}{}
+			<-ctx.Done()
+		}
+		return 0, telegram.ErrUnavailable
+	}
 	select {
 	case <-ctx.Done():
 		return 0, ctx.Err()
@@ -66,6 +87,10 @@ func (f *fakeBot) Send(ctx context.Context, t config.Topic, body string, opts te
 }
 
 func TestPollToAnswer(t *testing.T) {
+	t.Run("text", func(t *testing.T) { pollToAnswer(t, false) })
+	t.Run("voice", func(t *testing.T) { pollToAnswer(t, true) })
+}
+func pollToAnswer(t *testing.T, voice bool) {
 	dsn := testdb.Schema(t)
 	if err := migrations.Run(t.Context(), dsn, "up"); err != nil {
 		t.Fatal(err)
@@ -83,6 +108,10 @@ func TestPollToAnswer(t *testing.T) {
 		t.Fatal(err)
 	}
 	flow := config.Workflow{ID: "test", AllowedUserIDs: []int64{7}, DirectMessages: true, RequestReactions: true, SendCommentary: true, MaxConcurrentRuns: 1, InitialContextTokens: 2000, Profile: "dev", SandboxTemplate: "linux", Files: config.Files{Service: "telegram"}, HookTimeoutSeconds: 30, MaxSessionTokens: 1000}
+	if voice {
+		flow.Voice = config.Voice{Mode: "addressed", ShowTranscription: true, MaxDuration: time.Minute}
+		flow.Files.MaxFileBytes = 100
+	}
 	p, err := dialog.NewPolicy(flow, 1<<20, false)
 	if err != nil {
 		t.Fatal(err)
@@ -144,10 +173,32 @@ func TestPollToAnswer(t *testing.T) {
 	}
 	x := &dialog.Executor{DB: pool, Core: core, Catalog: c, Routes: routes, Policies: map[string]dialog.Policy{"test": p}, Capacity: &dialog.Capacity{}}
 	tg := &fakeBot{reactions: make(chan int64, 2), started: started, sent: make(chan string, 4)}
+	var calls atomic.Int32
+	if voice {
+		tg.voice, tg.transcript = true, make(chan struct{}, 2)
+		x.Telegram = tg
+		x.Voice = &dialog.VoiceWorker{Router: inbox.Router(), Slots: make(chan struct{}, 4), Transcribe: func(ctx context.Context, data []byte, _ func(bool)) (string, error) {
+			calls.Add(1)
+			if string(data) != "data" {
+				t.Error("wrong audio")
+			}
+			return "check logs" + strings.Repeat("x", 4500), nil
+		}}
+	}
 	w := &workers{pool: pool, bots: map[int64]bot{9: {tg, inbox, x}}, wake: make(chan struct{}, 1)}
 	done := make(chan error, 1)
 	go func() { done <- w.run(ctx) }()
 	defer func() { cancel(); <-done }()
+	if voice {
+		select {
+		case <-tg.transcript:
+			if submissions.Load() != 1 {
+				t.Fatal("display before admission")
+			}
+		case <-ctx.Done():
+			t.Fatal("missing transcript")
+		}
+	}
 	for _, want := range []string{"7:false:progress", "7:true:answer"} {
 		select {
 		case <-ctx.Done():
@@ -178,6 +229,11 @@ func TestPollToAnswer(t *testing.T) {
 		}
 	case <-ctx.Done():
 		t.Fatal("missing reaction")
+	}
+	if voice {
+		if tg.downloads.Load() != 1 || calls.Load() != 1 {
+			t.Fatal("duplicate voice processing")
+		}
 	}
 	if submissions.Load() != 1 {
 		t.Fatal(submissions.Load())
@@ -248,7 +304,7 @@ func TestWatchDuringVoiceRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	x.Telegram = recoveryFile{}
-	x.Voice = &dialog.VoiceWorker{Router: router, Slots: make(chan struct{}, 1), Transcribe: func(ctx context.Context, _ []byte) (string, error) {
+	x.Voice = &dialog.VoiceWorker{Router: router, Slots: make(chan struct{}, 1), Transcribe: func(ctx context.Context, _ []byte, _ func(bool)) (string, error) {
 		recognizing <- struct{}{}
 		<-ctx.Done()
 		return "", ctx.Err()

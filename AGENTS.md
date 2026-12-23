@@ -28,6 +28,9 @@ Read [README.md](README.md).
   [Mattermost connector](https://github.com/orpheus-agents/orpheus-mattermost)
   and its tests. Check edge cases and cover intentional differences in tests.
 * Write comprehensive tests alongside each implementation.
+* Define what each metric measures in its help and in `docs/PROCESS.md`.
+  Document gauge sampling and freshness. Test exported samples for success,
+  local rejection, retries and cancellation when applicable.
 
 ## Documentation
 

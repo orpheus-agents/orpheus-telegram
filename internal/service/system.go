@@ -131,6 +131,7 @@ func (w *workers) sample(ctx context.Context) {
 	if stats.Waiting > 0 {
 		age = max(0, float64(time.Now().Unix())-stats.Oldest)
 	}
+	m.VoicePending.Set(float64(stats.Voices))
 	m.Waiting.Set(float64(stats.Waiting))
 	m.Oldest.Set(age)
 	m.Sampled.SetToCurrentTime()

@@ -24,7 +24,7 @@ WHERE p.retry_at <= now() AND p.dialog_id <> ALL(sqlc.arg(skipped)::bigint[])
 ORDER BY p.retry_at LIMIT 64;
 
 -- name: QueueStats :one
-SELECT count(*) AS waiting,
+SELECT (SELECT count(*) FROM messages WHERE pending_voice IS NOT NULL) AS voices, count(*) AS waiting,
        COALESCE(extract(epoch FROM min(m.sent_at)), 0)::double precision AS oldest
 FROM messages m JOIN dialogs d ON d.id = m.dialog_id
 WHERE m.is_trigger AND NOT m.excluded AND m.seq > d.processed_through;

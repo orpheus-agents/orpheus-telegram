@@ -13,12 +13,15 @@ import (
 	"github.com/orpheus-agents/orpheus-telegram/internal/store"
 	"github.com/orpheus-agents/orpheus-telegram/internal/store/db"
 	"github.com/orpheus-agents/orpheus-telegram/internal/telegram"
+	"github.com/orpheus-agents/orpheus-telegram/internal/telemetry"
+	"github.com/orpheus-agents/orpheus-telegram/internal/transcription"
 )
 
 type VoiceWorker struct {
+	Metrics    *telemetry.Metrics
 	Router     *telegram.Router
 	Slots      chan struct{}
-	Transcribe func(context.Context, []byte) (string, error)
+	Transcribe func(context.Context, []byte, func(bool)) (string, error)
 }
 
 type recording struct {
@@ -103,7 +106,12 @@ func (x *Executor) processVoice(ctx context.Context, s State, m db.Message) (Sta
 	})
 }
 
-func (x *Executor) recognize(ctx context.Context, v recording, w config.Workflow) (string, error) {
+func (x *Executor) recognize(ctx context.Context, v recording, w config.Workflow) (text string, err error) {
+	start := time.Now()
+	metrics := x.Voice.Metrics
+	if metrics != nil {
+		defer func() { metrics.VoiceTime.WithLabelValues(voiceResult(err)).Observe(time.Since(start).Seconds()) }()
+	}
 	if v.Seconds <= 0 || v.Seconds > int(w.Voice.MaxDuration/time.Second) || v.Size > min(w.Files.MaxFileBytes, 20<<20) {
 		return "", telegram.ErrTooLarge
 	}
@@ -116,5 +124,37 @@ func (x *Executor) recognize(ctx context.Context, v recording, w config.Workflow
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	return x.Voice.Transcribe(ctx, audio)
+	return x.Voice.Transcribe(ctx, audio, func(first bool) {
+		if metrics != nil {
+			metrics.VoiceRequests.Inc()
+			if first {
+				metrics.VoiceAudio.Add(float64(v.Seconds))
+			}
+		}
+	})
+}
+
+func voiceResult(err error) string {
+	switch {
+	case err == nil:
+		return "success"
+	case errors.Is(err, context.Canceled):
+		return "cancelled"
+	case errors.Is(err, context.DeadlineExceeded):
+		return "timeout"
+	case errors.Is(err, telegram.ErrTooLarge):
+		return "limit"
+	case errors.Is(err, transcription.ErrFormat):
+		return "format"
+	case errors.Is(err, transcription.ErrAccess):
+		return "access"
+	case errors.Is(err, transcription.ErrEmpty):
+		return "empty"
+	case errors.Is(err, transcription.ErrLimited):
+		return "rate_limit"
+	case errors.Is(err, transcription.ErrProvider):
+		return "provider"
+	default:
+		return "download"
+	}
 }
