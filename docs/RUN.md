@@ -9,9 +9,10 @@ The connector uses long polling and needs no public HTTP endpoint.
 Disable any webhook on the same bot before starting. Keep the
 [system listener](PROCESS.md#system-endpoints) on a private network.
 
-When upgrading from 0.1.0, stop the old instance, run `migrate up` for
-migrations 3–5, then validate and start the new version. Review bot
-allowlists before restarting. Add bots that only supply discussion to
+Stop the previous instance, run `migrate up`, then validate and start the
+new version. Migration 6 creates the command reply queue. It is required
+even if migration 5 has already run and no replies are pending.
+When upgrading from 0.1.0, also review bot allowlists. Add bots that only supply discussion to
 `context_bot_ids`.
 
 1. Create a Telegram bot with BotFather. For group discussions, disable
@@ -91,7 +92,7 @@ in a private env file and set `WORKFLOWS_DIR=/app/workflows`. Configure
 database and Orpheus hosts that the container can reach.
 
 ```sh
-image=retailcrm/orpheus-telegram:0.2.0
+image=retailcrm/orpheus-telegram:0.2.1
 # After make image, use the local build instead
 # image=orpheus-telegram:local
 docker run --rm --env-file .env "$image" migrate up

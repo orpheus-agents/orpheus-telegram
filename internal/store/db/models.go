@@ -16,6 +16,19 @@ type Bot struct {
 	LastUpdateAt *time.Time
 }
 
+type CommandReply struct {
+	ID        int64
+	BotID     int64
+	ChatID    int64
+	TopicID   int64
+	Workflow  string
+	SenderID  int64
+	SenderBot bool
+	Body      string
+	Attempts  int
+	RetryAt   time.Time
+}
+
 type Delivery struct {
 	BotID             int64
 	DialogID          int64

@@ -4,14 +4,13 @@ import (
 	"context"
 	"errors"
 	"log/slog"
-	"net/http"
 	"slices"
 	"sync"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/orpheus-agents/orpheus-telegram/internal/config"
 	"github.com/orpheus-agents/orpheus-telegram/internal/delivery"
-	"github.com/orpheus-agents/orpheus-telegram/internal/dialog"
 	"github.com/orpheus-agents/orpheus-telegram/internal/store/db"
 	"github.com/orpheus-agents/orpheus-telegram/internal/telegram"
 	"github.com/orpheus-agents/orpheus-telegram/internal/telemetry"
@@ -23,79 +22,95 @@ type address struct {
 }
 
 type outbound struct {
-	mu      sync.Mutex
-	replies map[address][]string
-	busy    sync.Map
+	busy sync.Map
 }
 
-// Replies include public /id calls with no stored dialog. Bound both
-// the number of addresses and the number of replies per address.
-func (o *outbound) enqueue(ctx context.Context, id int64, replies []dialog.Reply) {
-	if len(replies) == 0 {
-		return
+// Take the same address slot as agent deliveries before claiming a reply.
+// A migration may invalidate a row between the scan and the claim.
+func (w *workers) scheduleReplies(ctx context.Context, q *db.Queries) (map[address]bool, error) {
+	scan, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	rows, err := q.ReplyHeads(scan)
+	if err != nil {
+		return nil, err
 	}
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	if o.replies == nil {
-		o.replies = make(map[address][]string)
-	}
-	dropped := 0
-	for _, r := range replies {
-		key := address{id, r.Topic}
-		queue := o.replies[key]
-		if len(queue) >= 128 || len(queue) == 0 && len(o.replies) >= 128 {
-			dropped++
+	pending := make(map[address]bool, len(rows))
+	for _, row := range rows {
+		key := address{row.BotID, config.Topic{ChatID: row.ChatID, TopicID: row.TopicID}}
+		b, ok := w.bots[key.bot]
+		if !ok {
 			continue
 		}
-		o.replies[key] = append(queue, r.Text)
-	}
-	if dropped > 0 {
-		slog.WarnContext(ctx, "Telegram command reply queue full", "dropped", dropped)
-	}
-}
-
-func (w *workers) scheduleReplies(ctx context.Context) {
-	o := &w.outbound
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	for key, queue := range o.replies {
-		send, cancel := context.WithCancel(ctx)
-		if _, busy := o.busy.LoadOrStore(key, cancel); busy {
-			cancel()
+		if row.Workflow != "" {
+			kind := "supergroup"
+			if row.ChatID > 0 {
+				kind = "private"
+			}
+			workflow, allowed := b.executor.Routes.Resolve(kind, key.topic, config.Sender{ID: row.SenderID, IsBot: row.SenderBot})
+			if !allowed || workflow != row.Workflow {
+				if err := q.DeleteReply(scan, db.DeleteReplyParams{ID: row.ID, Attempts: row.Attempts}); err != nil {
+					return nil, err
+				}
+				continue
+			}
+		}
+		pending[key] = true
+		if !row.Due {
 			continue
 		}
-		body := queue[0]
-		if len(queue) == 1 {
-			delete(o.replies, key)
-		} else {
-			o.replies[key] = queue[1:]
+		send, stop := context.WithCancel(ctx)
+		if _, busy := w.outbound.busy.LoadOrStore(key, stop); busy {
+			stop()
+			continue
 		}
 		w.group.Go(func() {
-			ctx := send
-			defer cancel()
-			defer o.busy.Delete(key)
-			for attempt := 1; attempt <= 3; attempt++ {
-				_, err := w.bots[key.bot].client.Send(ctx, key.topic, body, telegram.SendOptions{})
-				if err == nil || ctx.Err() != nil {
-					return
-				}
-				e, ok := errors.AsType[*telegram.APIError](err)
-				if !ok || e.Code != http.StatusTooManyRequests || attempt == 3 {
-					slog.WarnContext(ctx, "Telegram command reply failed")
-					return
-				}
-				select {
-				case <-ctx.Done():
-					return
-				case <-time.After(max(e.RetryAfter, time.Second)):
-				}
+			defer stop()
+			defer w.outbound.busy.Delete(key)
+			if err := dispatchReply(send, q, b, key.topic, row); err != nil && ctx.Err() == nil {
+				slog.WarnContext(ctx, "Telegram command reply failed")
 			}
 		})
 	}
+	return pending, nil
+}
+
+func dispatchReply(ctx context.Context, q *db.Queries, b bot, topic config.Topic, row db.ReplyHeadsRow) error {
+	claim, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if row.Attempts >= delivery.MaxAttempts {
+		slog.WarnContext(ctx, "Telegram command reply attempts exhausted")
+		return q.DeleteReply(claim, db.DeleteReplyParams{ID: row.ID, Attempts: row.Attempts})
+	}
+	body, err := q.AttemptReply(claim, db.AttemptReplyParams{ID: row.ID, Attempts: row.Attempts})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	_, sendErr := b.client.Send(ctx, topic, body, telegram.SendOptions{})
+	// Keep the lease for an interrupted send, but record a known API
+	// response even when shutdown races the return from Telegram.
+	if errors.Is(sendErr, context.Canceled) || errors.Is(sendErr, context.DeadlineExceeded) {
+		return sendErr
+	}
+	record, done := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer done()
+	if sendErr != nil {
+		delay, permanent := delivery.RetryDelay(row.Attempts+1, sendErr)
+		if !permanent && row.Attempts+1 < delivery.MaxAttempts {
+			return q.DelayReply(record, db.DelayReplyParams{ID: row.ID, Attempts: row.Attempts + 1, DelaySeconds: int64(delay / time.Second)})
+		}
+		slog.WarnContext(ctx, "Telegram command reply rejected or exhausted")
+	}
+	return q.DeleteReply(record, db.DeleteReplyParams{ID: row.ID, Attempts: row.Attempts + 1})
 }
 
 func (w *workers) scheduleSends(ctx context.Context, q *db.Queries) error {
-	w.scheduleReplies(ctx)
+	pending, err := w.scheduleReplies(ctx, q)
+	if err != nil {
+		return err
+	}
 	var metrics *telemetry.Metrics
 	if w.system != nil {
 		metrics = w.system.metrics
@@ -117,6 +132,9 @@ func (w *workers) scheduleSends(ctx context.Context, q *db.Queries) error {
 			}
 			skipped = append(skipped, part.DialogID)
 			key := address{part.BotID, config.Topic{ChatID: row.ChatID, TopicID: row.TopicID}}
+			if pending[key] {
+				continue
+			}
 			b, ok := w.bots[part.BotID]
 			if !ok {
 				continue
@@ -149,13 +167,6 @@ func (w *workers) scheduleSends(ctx context.Context, q *db.Queries) error {
 
 // A migrated group may also have /id replies without a dialog row.
 func (o *outbound) drop(botID, chatID int64) {
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	for key := range o.replies {
-		if key.bot == botID && key.topic.ChatID == chatID {
-			delete(o.replies, key)
-		}
-	}
 	o.busy.Range(func(k, v any) bool {
 		key := k.(address)
 		if cancel, ok := v.(context.CancelFunc); ok && key.bot == botID && key.topic.ChatID == chatID {

@@ -43,8 +43,16 @@ func TestPageTransaction(t *testing.T) {
 	if _, err := pool.Exec(ctx, "ALTER TABLE bots ADD CONSTRAINT force_rollback CHECK (next_offset IS NULL)"); err != nil {
 		t.Fatal(err)
 	}
-	if replies, err := inbox.Accept(ctx, page, cursor); err == nil || len(replies) > 0 {
-		t.Fatal(replies, err)
+	countIDs := func() int {
+		t.Helper()
+		var count int
+		if err := pool.QueryRow(ctx, "SELECT count(*) FROM command_replies WHERE bot_id=99 AND chat_id=-11 AND topic_id=42 AND body LIKE '%111%'").Scan(&count); err != nil {
+			t.Fatal(err)
+		}
+		return count
+	}
+	if err := inbox.Accept(ctx, page, cursor); err == nil || countIDs() != 0 {
+		t.Fatal("rolled back page produced a reply", err)
 	}
 	if got, err := inbox.Cursor(ctx); err != nil || got.Offset != 0 {
 		t.Fatal(got, err)
@@ -52,9 +60,8 @@ func TestPageTransaction(t *testing.T) {
 	if _, err := pool.Exec(ctx, "ALTER TABLE bots DROP CONSTRAINT force_rollback"); err != nil {
 		t.Fatal(err)
 	}
-	replies, err := inbox.Accept(ctx, page, cursor)
-	if err != nil || len(replies) != 1 || replies[0].Topic.ChatID != -11 || !strings.Contains(replies[0].Text, "111") {
-		t.Fatal(replies, err)
+	if err := inbox.Accept(ctx, page, cursor); err != nil || countIDs() != 1 {
+		t.Fatal("missing id reply", err)
 	}
 	inbox, err = NewInbox(pool, bot, []config.Workflow{w}, catalog)
 	if err != nil {
@@ -71,15 +78,15 @@ func TestPageTransaction(t *testing.T) {
 		}
 	}
 	check(2, 3, 2)
-	if replies, err := inbox.Accept(ctx, page, cursor); err != nil || len(replies) != 0 {
-		t.Fatal("replayed commands", replies, err)
+	if err := inbox.Accept(ctx, page, cursor); err != nil || countIDs() != 1 {
+		t.Fatal("replayed commands", err)
 	}
 	check(2, 3, 2)
 	next := func(u telego.Update) {
 		t.Helper()
 		u.UpdateID = int(cursor.Offset)
 		cursor.Offset++
-		if _, err := inbox.Accept(ctx, []telego.Update{u}, cursor); err != nil {
+		if err := inbox.Accept(ctx, []telego.Update{u}, cursor); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -112,7 +119,7 @@ func TestPageTransaction(t *testing.T) {
 	}
 	failed := cursor
 	failed.Offset++
-	if _, err := inbox.Accept(ctx, []telego.Update{reset}, failed); err == nil || calls != 0 {
+	if err := inbox.Accept(ctx, []telego.Update{reset}, failed); err == nil || calls != 0 {
 		t.Fatal(calls, err)
 	}
 	check(2, 3, 2)
@@ -138,9 +145,10 @@ func TestPageTransaction(t *testing.T) {
 			t.Fatal(err)
 		}
 		now := time.Now()
-		r, err := inbox.Accept(ctx, []telego.Update{{UpdateID: 2, Message: id}}, telegram.Cursor{Offset: 3, PollAt: now, LastUpdate: now})
-		if err != nil || (len(r) == 1) != (offset == 401) {
-			t.Fatal(offset, err, r)
+		before := countIDs()
+		err := inbox.Accept(ctx, []telego.Update{{UpdateID: 2, Message: id}}, telegram.Cursor{Offset: 3, PollAt: now, LastUpdate: now})
+		if err != nil || (countIDs() == before+1) != (offset == 401) {
+			t.Fatal(offset, err, countIDs())
 		}
 		saved, err := inbox.Cursor(ctx)
 		if err != nil || saved.OffsetAt(time.Now()) != 3 {
@@ -168,7 +176,7 @@ func TestWorkflowHistoryBudget(t *testing.T) {
 		m := &telego.Message{MessageID: id, Date: now.Unix(), From: &telego.User{ID: 8, FirstName: "B"}, Chat: telego.Chat{ID: -1, Type: telego.ChatTypeGroup}, Text: "x"}
 		page = append(page, telego.Update{UpdateID: id, Message: m})
 	}
-	if _, err := in.Accept(ctx, page, telegram.Cursor{Offset: 6, LastUpdate: now}); err != nil {
+	if err := in.Accept(ctx, page, telegram.Cursor{Offset: 6, LastUpdate: now}); err != nil {
 		t.Fatal(err)
 	}
 	var first, count int
@@ -184,7 +192,7 @@ func TestWorkflowHistoryBudget(t *testing.T) {
 	incoming.MessageID = 6
 	incoming.Text = strings.Repeat("x", 1000)
 	next := telegram.Cursor{Offset: 7, LastUpdate: time.Now()}
-	if _, err := in.Accept(ctx, []telego.Update{{UpdateID: 6, Message: incoming}}, next); err != nil {
+	if err := in.Accept(ctx, []telego.Update{{UpdateID: 6, Message: incoming}}, next); err != nil {
 		t.Fatal(err)
 	}
 	incoming.MessageID = 7
@@ -192,7 +200,7 @@ func TestWorkflowHistoryBudget(t *testing.T) {
 	incoming.From = &telego.User{ID: 7}
 	incoming.Entities = []telego.MessageEntity{{Type: telego.EntityTypeBotCommand, Length: 5}}
 	next.Offset++
-	if _, err := in.Accept(ctx, []telego.Update{{UpdateID: 7, Message: incoming}}, next); err != nil {
+	if err := in.Accept(ctx, []telego.Update{{UpdateID: 7, Message: incoming}}, next); err != nil {
 		t.Fatal(err)
 	}
 	if err := pool.QueryRow(ctx, "SELECT count(*) FROM messages").Scan(&count); err != nil || count != 0 {
@@ -231,7 +239,7 @@ func TestPageLockTimeout(t *testing.T) {
 	next := telegram.Cursor{Offset: 2, LastUpdate: time.Now()}
 	short, cancel := context.WithTimeout(ctx, 150*time.Millisecond)
 	defer cancel()
-	if _, err := in.Accept(short, page, next); !errors.Is(err, context.DeadlineExceeded) {
+	if err := in.Accept(short, page, next); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatal(err)
 	}
 	if err := tx.Rollback(ctx); err != nil {
@@ -240,7 +248,7 @@ func TestPageLockTimeout(t *testing.T) {
 	if got, err := in.Cursor(ctx); err != nil || got.Offset != 0 {
 		t.Fatal(got, err)
 	}
-	if _, err := in.Accept(ctx, page, next); err != nil {
+	if err := in.Accept(ctx, page, next); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := in.Cursor(ctx); err != nil || got.Offset != 2 {

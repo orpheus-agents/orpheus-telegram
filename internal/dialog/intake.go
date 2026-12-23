@@ -30,11 +30,6 @@ type Inbox struct {
 	catalog     *localize.Catalog
 }
 
-type Reply struct {
-	Topic config.Topic
-	Text  string
-}
-
 func NewInbox(pool *pgxpool.Pool, bot telego.User, workflows []config.Workflow, catalog *localize.Catalog) (*Inbox, error) {
 	r, err := telegram.NewRouter(bot, workflows)
 	if err != nil {
@@ -62,17 +57,17 @@ func (in *Inbox) Cursor(ctx context.Context) (telegram.Cursor, error) {
 
 // Accept applies exactly one page from this bot's single poller. Commands
 // can be answered only once the cursor and dialog changes commit together.
-func (in *Inbox) Accept(ctx context.Context, page []telego.Update, next telegram.Cursor) ([]Reply, error) {
+func (in *Inbox) Accept(ctx context.Context, page []telego.Update, next telegram.Cursor) error {
 	if len(page) == 0 {
-		return nil, nil
+		return nil
 	}
 	if next.LastUpdate.IsZero() || next.Offset != int64(page[len(page)-1].UpdateID)+1 {
-		return nil, errors.New("invalid Telegram page cursor")
+		return errors.New("invalid Telegram page cursor")
 	}
 	// Budget the whole page, including pool acquisition and row locks.
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	var replies []Reply
+	dropped := 0
 	stops := map[int64]bool{}
 	moved := map[int64]int64{}
 	err := pgx.BeginFunc(ctx, in.pool, func(tx pgx.Tx) error {
@@ -168,19 +163,34 @@ func (in *Inbox) Accept(ctx context.Context, page []telego.Update, next telegram
 				if err != nil {
 					return err
 				}
-				replies = append(replies, Reply{d.Topic, text})
+				workflow := d.Workflow
+				if d.Command == "/id" {
+					workflow = "" // Public even if the workflow disappears.
+				}
+				n, err := q.QueueReply(ctx, db.QueueReplyParams{
+					BotID: in.botID, ChatID: d.Topic.ChatID, TopicID: d.Topic.TopicID,
+					Workflow: workflow, SenderID: d.Sender.ID, SenderBot: d.Sender.IsBot, Body: text,
+				})
+				if err != nil {
+					return err
+				}
+				if n == 0 {
+					dropped++
+				}
 			}
 		}
 		return q.SaveCursor(ctx, db.SaveCursorParams{BotID: in.botID, NextOffset: &next.Offset, LastUpdateAt: &next.LastUpdate})
 	})
 	if err != nil {
-		return nil, err
+		return err
+	}
+	if dropped > 0 {
+		slog.WarnContext(ctx, "Telegram command reply queue full", "dropped", dropped)
 	}
 	for oldID, newID := range moved {
 		if in.OnMigration != nil {
 			in.OnMigration(in.botID, oldID)
 		}
-		replies = slices.DeleteFunc(replies, func(r Reply) bool { return r.Topic.ChatID == oldID })
 		slog.WarnContext(ctx, "Telegram group migrated, configure the new group ID in workflow routes", "bot_id", in.botID, "old_chat_id", oldID, "new_chat_id", newID)
 	}
 	if in.OnStop != nil {
@@ -188,7 +198,7 @@ func (in *Inbox) Accept(ctx context.Context, page []telego.Update, next telegram
 			in.OnStop(id, reset)
 		}
 	}
-	return replies, nil
+	return nil
 }
 
 func (in *Inbox) apply(ctx context.Context, q *db.Queries, d telegram.Decision, m *telego.Message, edit bool, now time.Time, stops map[int64]bool) (localize.Key, localize.Data, error) {
@@ -321,6 +331,9 @@ func migration(m *telego.Message) (int64, int64, bool) {
 }
 
 func (in *Inbox) resetGroup(ctx context.Context, q *db.Queries, chatID int64, now time.Time, stops map[int64]bool) error {
+	if err := q.ClearReplies(ctx, db.ClearRepliesParams{BotID: in.botID, ChatID: chatID}); err != nil {
+		return err
+	}
 	rows, err := q.LockGroup(ctx, db.LockGroupParams{BotID: in.botID, ChatID: chatID})
 	if err != nil {
 		return err

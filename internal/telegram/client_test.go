@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	ta "github.com/mymmrac/telego/telegoapi"
 	"github.com/orpheus-agents/orpheus-telegram/internal/config"
 )
 
@@ -271,6 +272,18 @@ func TestGroupReplyAndReaction(t *testing.T) {
 		}
 	}
 	if err := client.React(t.Context(), -8, 44); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAPIErrorDuringShutdown(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	err := safeError(ctx, &ta.Error{ErrorCode: 429})
+	if e, ok := errors.AsType[*APIError](err); !ok || e.Code != 429 {
+		t.Fatal(err)
+	}
+	if err := safeError(ctx, errors.New("transport")); !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
 }

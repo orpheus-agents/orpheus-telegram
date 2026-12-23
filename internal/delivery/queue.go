@@ -19,7 +19,7 @@ import (
 	"github.com/orpheus-agents/orpheus-telegram/internal/telemetry"
 )
 
-const maxAttempts = 3
+const MaxAttempts = 3
 
 type Source struct {
 	Kind      string
@@ -72,7 +72,7 @@ func Dispatch(ctx context.Context, pool *pgxpool.Pool, client Sender, candidate 
 		if p.RetryAt == nil || p.RetryAt.After(time.Now()) || p.Attempts != candidate.Attempts {
 			return nil
 		}
-		if p.Attempts >= maxAttempts {
+		if p.Attempts >= MaxAttempts {
 			retired = true
 			return finish(ctx, q, p, nil, nil, true)
 		}
@@ -121,7 +121,7 @@ func Dispatch(ctx context.Context, pool *pgxpool.Pool, client Sender, candidate 
 		}
 		if sendErr != nil {
 			delay, permanent := retry(&p, sendErr)
-			if permanent || p.Attempts >= maxAttempts {
+			if permanent || p.Attempts >= MaxAttempts {
 				retired = true
 				return finish(ctx, q, p, nil, nil, true)
 			}
@@ -182,15 +182,22 @@ func finish(ctx context.Context, q *db.Queries, p db.Delivery, id *int64, at *ti
 }
 
 func retry(p *db.Delivery, err error) (time.Duration, bool) {
+	if e, ok := errors.AsType[*telegram.APIError](err); ok && p.Rich && e.InvalidMarkup {
+		p.Rich = false
+		return 0, false
+	}
+	return RetryDelay(p.Attempts, err)
+}
+
+// RetryDelay classifies a failed send after any rich-text fallback.
+// The second result marks permanent failures, including a wrong destination.
+func RetryDelay(attempts int, err error) (time.Duration, bool) {
 	if errors.Is(err, telegram.ErrWrongDestination) {
 		return 0, true
 	}
-	delay := time.Second << min(5, p.Attempts-1)
+	delay := time.Second << min(5, attempts-1)
 	if e, ok := errors.AsType[*telegram.APIError](err); ok {
 		switch {
-		case p.Rich && e.InvalidMarkup:
-			p.Rich = false
-			return 0, false
 		case e.Code == http.StatusTooManyRequests:
 			return max(delay, e.RetryAfter), false
 		case e.Code >= 400 && e.Code < 500 && e.Code != http.StatusRequestTimeout:

@@ -71,6 +71,17 @@ version. Compare the actual plans when changing a query or index.
 
 ## Delivery receipts
 
+Migration 6 adds `command_replies`. The sender takes the oldest reply per
+address using `command_replies_address` and rechecks access before waiting
+for a retry. A revoked sender cannot block other users' answers.
+
+Both send queues claim an attempt for one minute before calling Telegram.
+This covers the 45-second HTTP timeout. A result can update only its own
+attempt. During shutdown the sender has five seconds to save a receipt,
+a permanent failure or a retry deadline. An interrupted command send with
+no response keeps its lease. After a crash the next owner waits for the
+lease to expire before trying again, up to three attempts in total.
+
 The event cursor filters repeated event IDs. A later event can still name
 the same source, so keep receipts by bot, kind and source ID until another
 run replaces the current run or the dialog resets. Completed rejection

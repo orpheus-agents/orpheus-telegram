@@ -65,9 +65,6 @@ func safeError(ctx context.Context, err error) error {
 	if err == nil {
 		return nil
 	}
-	if ctx.Err() != nil {
-		return ctx.Err()
-	}
 	if api, ok := errors.AsType[*ta.Error](err); ok && api != nil {
 		e := &APIError{Code: api.ErrorCode}
 		if api.Parameters != nil && api.Parameters.RetryAfter > 0 {
@@ -83,6 +80,9 @@ func safeError(ctx context.Context, err error) error {
 			}
 		}
 		return e
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
 	}
 	return errors.New("request to Telegram failed")
 }

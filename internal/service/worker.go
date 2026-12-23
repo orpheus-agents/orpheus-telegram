@@ -5,6 +5,8 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"maps"
+	"slices"
 	"sync"
 	"time"
 
@@ -60,6 +62,12 @@ func (w *workers) notify() {
 }
 
 func (w *workers) run(ctx context.Context) error {
+	cleanup, cancelCleanup := context.WithTimeout(ctx, 10*time.Second)
+	err := db.New(w.pool).DiscardOrphanReplies(cleanup, slices.Collect(maps.Keys(w.bots)))
+	cancelCleanup()
+	if err != nil {
+		return err
+	}
 	if err := dialog.Recover(ctx, w.pool, w.executor); err != nil {
 		return err
 	}
@@ -109,10 +117,8 @@ func (w *workers) poll(ctx context.Context, id int64, b bot) error {
 			err = e
 			firstPoll = false
 			if err == nil && len(page) > 0 {
-				out, e := b.inbox.Accept(ctx, page, next)
-				err = e
+				err = b.inbox.Accept(ctx, page, next)
 				if err == nil {
-					w.outbound.enqueue(ctx, id, out)
 					w.notify()
 				}
 			}

@@ -46,7 +46,7 @@ func TestAdmissionLoop(t *testing.T) {
 		if body == "/new" {
 			msg.Entities = []telego.MessageEntity{{Type: telego.EntityTypeBotCommand, Length: 4}}
 		}
-		if _, err := inbox.Accept(ctx, []telego.Update{{UpdateID: id, Message: msg}}, telegram.Cursor{Offset: int64(id) + 1, LastUpdate: time.Now()}); err != nil {
+		if err := inbox.Accept(ctx, []telego.Update{{UpdateID: id, Message: msg}}, telegram.Cursor{Offset: int64(id) + 1, LastUpdate: time.Now()}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -165,7 +165,7 @@ func TestDefinitiveConflict(t *testing.T) {
 				t.Fatal(err)
 			}
 			m := &telego.Message{MessageID: 1, Date: time.Now().Unix(), Chat: telego.Chat{ID: -1, Type: telego.ChatTypeGroup}, From: &telego.User{ID: 7}, Text: "check"}
-			if _, err := in.Accept(ctx, []telego.Update{{UpdateID: 1, Message: m}}, telegram.Cursor{Offset: 2, LastUpdate: time.Now()}); err != nil {
+			if err := in.Accept(ctx, []telego.Update{{UpdateID: 1, Message: m}}, telegram.Cursor{Offset: 2, LastUpdate: time.Now()}); err != nil {
 				t.Fatal(err)
 			}
 			routes, err := config.NewRoutes(99, flows)
@@ -243,7 +243,7 @@ func TestQueuedPermissionChange(t *testing.T) {
 		}
 		page = append(page, telego.Update{UpdateID: i + 1, Message: m})
 	}
-	if _, err := in.Accept(ctx, page, telegram.Cursor{Offset: 3, LastUpdate: now}); err != nil {
+	if err := in.Accept(ctx, page, telegram.Cursor{Offset: 3, LastUpdate: now}); err != nil {
 		t.Fatal(err)
 	}
 	p.Workflow.AllowedUserIDs = []int64{7}

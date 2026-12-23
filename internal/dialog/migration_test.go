@@ -60,8 +60,9 @@ func TestMigration(t *testing.T) {
 			fresh := &telego.Message{MessageID: 1, Chat: telego.Chat{ID: -100, Type: "supergroup"}, From: sender, Text: "private text"}
 			updates := []telego.Update{{UpdateID: 1, Message: cmd}, {UpdateID: 2, Message: fresh}, {UpdateID: 3, Message: m}}
 			for range 2 {
-				replies, err := in.Accept(ctx, updates, telegram.Cursor{Offset: 4, LastUpdate: time.Now()})
-				if err != nil || len(replies) != 0 || stopped != 1 || dropped != 1 {
+				err := in.Accept(ctx, updates, telegram.Cursor{Offset: 4, LastUpdate: time.Now()})
+				replies, readErr := q.ReplyHeads(ctx)
+				if err != nil || readErr != nil || len(replies) != 0 || stopped != 1 || dropped != 1 {
 					t.Fatal(err, replies, stopped, dropped)
 				}
 			}
@@ -71,7 +72,7 @@ func TestMigration(t *testing.T) {
 				t.Fatal(err)
 			}
 			late := &telego.Message{MessageID: 6, From: sender, Chat: cmd.Chat, Text: "late"}
-			if _, err := in.Accept(ctx, []telego.Update{{UpdateID: 4, Message: late}}, telegram.Cursor{Offset: 5, LastUpdate: time.Now()}); err != nil {
+			if err := in.Accept(ctx, []telego.Update{{UpdateID: 4, Message: late}}, telegram.Cursor{Offset: 5, LastUpdate: time.Now()}); err != nil {
 				t.Fatal(err)
 			}
 			if rows, err := q.TriggerPage(ctx, db.TriggerPageParams{DialogID: s.ID}); err != nil || len(rows) > 0 {
@@ -81,7 +82,7 @@ func TestMigration(t *testing.T) {
 			if m.MigrateToChatID != 0 {
 				peer = &telego.Message{Chat: fresh.Chat, MigrateFromChatID: -1}
 			}
-			if _, err := in.Accept(ctx, []telego.Update{{UpdateID: 5, Message: peer}}, telegram.Cursor{Offset: 6, LastUpdate: time.Now()}); err != nil || stopped != 1 {
+			if err := in.Accept(ctx, []telego.Update{{UpdateID: 5, Message: peer}}, telegram.Cursor{Offset: 6, LastUpdate: time.Now()}); err != nil || stopped != 1 {
 				t.Fatal(err, stopped)
 			}
 			old, err := q.LockDialogByID(ctx, s.ID)
@@ -123,7 +124,7 @@ func TestDeniedCommandLog(t *testing.T) {
 		t.Fatal(err)
 	}
 	m := &telego.Message{MessageID: 1, MessageThreadID: 25, IsTopicMessage: true, Chat: telego.Chat{ID: -1, Type: "supergroup", IsForum: true}, From: &telego.User{ID: 5}, Text: "/new", Entities: []telego.MessageEntity{{Type: "bot_command", Length: 4}}}
-	if _, err := in.Accept(t.Context(), []telego.Update{{UpdateID: 1, Message: m}}, telegram.Cursor{Offset: 2, LastUpdate: time.Now()}); err != nil {
+	if err := in.Accept(t.Context(), []telego.Update{{UpdateID: 1, Message: m}}, telegram.Cursor{Offset: 2, LastUpdate: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
 	for _, field := range []string{`"reason":"command_denied"`, `"topic_id":25`, `"workflow":"ops"`} {
