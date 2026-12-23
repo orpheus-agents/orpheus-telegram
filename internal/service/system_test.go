@@ -100,7 +100,7 @@ func TestReadinessAndEmptyPoll(t *testing.T) {
 	w.bots[9] = b
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	done := make(chan error, 1)
-	go func() { done <- w.run(ctx) }()
+	go func() { done <- w.run(ctx, ctx) }()
 	defer func() {
 		cancel()
 		<-done

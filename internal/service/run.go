@@ -61,6 +61,7 @@ func prepare(ctx context.Context, p config.Process, catalog *localize.Catalog, p
 		if err != nil {
 			return nil, err
 		}
+		speech.Shutdown = ctx.Done()
 	}
 	bots, err := telegram.Connect(ctx, p)
 	if err != nil {

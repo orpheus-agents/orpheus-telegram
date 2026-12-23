@@ -95,8 +95,14 @@ and metrics. Bind to a local IP and TCP port, or use `:port` for all interfaces.
 The image runs `orpheus-telegram healthcheck` against local readiness.
 Probes make no dependency calls. Use a single replica with no overlap
 between deployments. On SIGTERM, readiness fails immediately. HTTP
-draining and delivery receipt commits run concurrently with five-second
-limits. Allow at least 10 seconds for both and process exit. Use
+draining, delivery receipt commits and in-flight transcription requests
+share a five-second shutdown window. Polling, Telegram downloads and new
+provider attempts (including retries after a 429) stop immediately. Only
+an already dispatched transcription request and its database write may
+finish. If work stops before commit, the next owner resumes the recording.
+A provider that received the first request may charge again. The lock
+probe stays active during shutdown. Loss of ownership and dialog interrupts
+cancel in-flight voice work immediately. Allow at least 10 seconds for both and process exit. Use
 `docker run --stop-timeout 10` or `docker stop -t 10`. The smoke test
 uses the same grace period. The CLI probes local addresses only and
 tries both IPv4 and IPv6 loopback for the default wildcard listener.

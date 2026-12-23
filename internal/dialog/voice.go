@@ -32,7 +32,7 @@ type recording struct {
 	Addressed bool
 }
 
-func (x *Executor) processVoice(ctx context.Context, s State, m db.Message) (State, error) {
+func (x *Executor) processVoice(ctx, drain context.Context, s State, m db.Message) (State, error) {
 	var v recording
 	var selected, allowed bool
 	if x.Voice != nil && m.AuthorID != nil && json.Unmarshal(m.PendingVoice, &v) == nil {
@@ -56,8 +56,12 @@ func (x *Executor) processVoice(ctx context.Context, s State, m db.Message) (Sta
 			default:
 				return s, nil
 			}
-			text, err = x.recognize(ctx, v, w)
+			text, err = x.recognize(ctx, drain, v, w)
 			<-x.Voice.Slots
+			if errors.Is(err, context.Canceled) || err != nil && ctx.Err() != nil {
+				return s, err
+			}
+			ctx = drain
 		}
 		if ctx.Err() != nil {
 			return s, ctx.Err()
@@ -106,7 +110,7 @@ func (x *Executor) processVoice(ctx context.Context, s State, m db.Message) (Sta
 	})
 }
 
-func (x *Executor) recognize(ctx context.Context, v recording, w config.Workflow) (text string, err error) {
+func (x *Executor) recognize(ctx, drain context.Context, v recording, w config.Workflow) (text string, err error) {
 	start := time.Now()
 	metrics := x.Voice.Metrics
 	if metrics != nil {
@@ -115,7 +119,8 @@ func (x *Executor) recognize(ctx context.Context, v recording, w config.Workflow
 	if v.Seconds <= 0 || v.Seconds > int(w.Voice.MaxDuration/time.Second) || v.Size > min(w.Files.MaxFileBytes, 20<<20) {
 		return "", telegram.ErrTooLarge
 	}
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	deadline := time.Now().Add(2 * time.Minute)
+	ctx, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
 	audio, err := x.Telegram.Download(ctx, v.FileID, v.Size, w.Files.MaxFileBytes)
 	if err != nil {
@@ -124,7 +129,9 @@ func (x *Executor) recognize(ctx context.Context, v recording, w config.Workflow
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	return x.Voice.Transcribe(ctx, audio, func(first bool) {
+	work, stop := context.WithDeadline(drain, deadline)
+	defer stop()
+	return x.Voice.Transcribe(work, audio, func(first bool) {
 		if metrics != nil {
 			metrics.VoiceRequests.Inc()
 			if first {

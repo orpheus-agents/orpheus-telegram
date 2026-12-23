@@ -32,7 +32,7 @@ func TestOwnershipHandoff(t *testing.T) {
 		started := make(chan struct{})
 		result := make(chan error, 1)
 		go func() {
-			result <- withOwnership(wait, cfg, func(run context.Context) error {
+			result <- withOwnership(wait, cfg, func(run, _ context.Context) error {
 				close(started)
 				<-run.Done()
 				return run.Err()
@@ -81,7 +81,7 @@ func TestOwnershipHandoff(t *testing.T) {
 		// Start the replacement immediately, while the first owner's
 		// poll is still blocked on its worker context.
 		var oldErr error
-		err := withOwnership(ctx, cfg, func(context.Context) error {
+		err := withOwnership(ctx, cfg, func(context.Context, context.Context) error {
 			select {
 			case oldErr = <-result:
 			default:
@@ -136,16 +136,14 @@ func TestShutdownDuringProbe(t *testing.T) {
 	}
 	owner, stop := context.WithCancel(ctx)
 	defer stop()
-	drained := make(chan struct{})
+	draining := make(chan context.Context, 1)
 	result := make(chan error, 1)
 	go func() {
-		result <- withOwnership(owner, cfg, func(run context.Context) error {
+		result <- withOwnership(owner, cfg, func(run, drain context.Context) error {
 			probe.armed.Store(true)
 			<-run.Done()
-			select {
-			case <-drained:
-			case <-ctx.Done():
-			}
+			draining <- drain
+			<-drain.Done()
 			return run.Err()
 		})
 	}()
@@ -165,7 +163,19 @@ func TestShutdownDuringProbe(t *testing.T) {
 			t.Fatalf("acquired during shutdown=%t err=%v", acquired, err)
 		}
 	}
-	close(drained)
+	drain := <-draining
+	if drain.Err() != nil {
+		t.Fatal("lost grace while lock was held")
+	}
+	// A later probe must still detect lock loss during shutdown.
+	if err := probe.Close(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-drain.Done():
+	case <-time.After(3 * time.Second):
+		t.Fatal("did not abort drain after losing lock")
+	}
 	if err := <-result; !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}

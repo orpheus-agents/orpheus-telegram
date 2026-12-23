@@ -62,7 +62,7 @@ func (w *workers) notify() {
 	}
 }
 
-func (w *workers) run(ctx context.Context) error {
+func (w *workers) run(ctx, drain context.Context) error {
 	cleanup, cancelCleanup := context.WithTimeout(ctx, 10*time.Second)
 	err := db.New(w.pool).DiscardOrphanReplies(cleanup, slices.Collect(maps.Keys(w.bots)))
 	cancelCleanup()
@@ -96,7 +96,7 @@ func (w *workers) run(ctx context.Context) error {
 		defer w.system.running.Store(nil)
 	}
 	for ctx.Err() == nil {
-		if err := w.schedule(ctx); err != nil && ctx.Err() == nil {
+		if err := w.schedule(ctx, drain); err != nil && ctx.Err() == nil {
 			slog.ErrorContext(ctx, "Failed to read Telegram work queues")
 		}
 		select {
@@ -148,14 +148,19 @@ func (w *workers) poll(ctx context.Context, id int64, b bot) error {
 	return nil
 }
 
-func (w *workers) schedule(ctx context.Context) error {
+func (w *workers) schedule(ctx, drain context.Context) error {
 	q := db.New(w.pool)
 	ready, err := q.Ready(ctx)
 	if err != nil {
 		return err
 	}
 	for _, row := range ready {
-		op, stop := context.WithCancel(ctx)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		op, cancel := context.WithCancel(ctx)
+		finish, abort := context.WithCancel(drain)
+		stop := context.CancelFunc(func() { abort(); cancel() })
 		_, busy := w.steps.LoadOrStore(row.ID, stop)
 		// Restore a disconnected stream even if a recording still owns the
 		// input step. The event handler checks generation and run under lock.
@@ -174,7 +179,7 @@ func (w *workers) schedule(ctx context.Context) error {
 		w.group.Go(func() {
 			defer w.steps.Delete(row.ID)
 			defer stop()
-			s, err := w.executor(row.BotID).Step(op, row.ID)
+			s, err := w.executor(row.BotID).StepWithDrain(op, finish, row.ID)
 			if err != nil && ctx.Err() == nil {
 				slog.WarnContext(ctx, "Telegram dialog step failed", "dialog_id", row.ID)
 			}

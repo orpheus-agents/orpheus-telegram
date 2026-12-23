@@ -298,7 +298,7 @@ func TestPollingRefused(t *testing.T) {
 			t.Fatal(err)
 		}
 		w.bots[9] = b
-		err = w.run(ctx)
+		err = w.run(ctx, ctx)
 		beforeDeadline := ctx.Err() == nil
 		cancel()
 		select {

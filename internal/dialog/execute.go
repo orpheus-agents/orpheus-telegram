@@ -87,14 +87,20 @@ func (p Policy) revoked(ctx context.Context, q *db.Queries, s State, b conversat
 // commits may proceed during any network call. Compare operation IDs
 // again before committing a result.
 func (x *Executor) Step(ctx context.Context, id int64) (State, error) {
-	s, err := x.step(ctx, id)
+	return x.StepWithDrain(ctx, ctx, id)
+}
+
+// StepWithDrain lets a paid request finish after admission stops. Both
+// contexts are cancelled on a dialog interrupt or lost ownership.
+func (x *Executor) StepWithDrain(ctx, drain context.Context, id int64) (State, error) {
+	s, err := x.step(ctx, drain, id)
 	if s.ID == id && !s.Active() && s.Submit == nil && s.Cancel == nil {
 		x.Capacity.release(id)
 	}
 	return s, err
 }
 
-func (x *Executor) step(ctx context.Context, id int64) (State, error) {
+func (x *Executor) step(ctx, drain context.Context, id int64) (State, error) {
 	var allowed, acquired bool
 
 	now := time.Now()
@@ -171,7 +177,7 @@ func (x *Executor) step(ctx context.Context, id int64) (State, error) {
 		return State{}, err
 	}
 	if s.voice != nil {
-		return x.processVoice(ctx, s, *s.voice)
+		return x.processVoice(ctx, drain, s, *s.voice)
 	}
 	if s.verify != nil {
 		return x.verifyDelivery(ctx, s)

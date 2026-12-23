@@ -187,7 +187,7 @@ func pollToAnswer(t *testing.T, voice bool) {
 	}
 	w := &workers{pool: pool, bots: map[int64]bot{9: {tg, inbox, x}}, wake: make(chan struct{}, 1)}
 	done := make(chan error, 1)
-	go func() { done <- w.run(ctx) }()
+	go func() { done <- w.run(ctx, ctx) }()
 	defer func() { cancel(); <-done }()
 	if voice {
 		select {
@@ -323,7 +323,7 @@ func TestWatchDuringVoiceRecovery(t *testing.T) {
 	if err := dialog.Recover(ctx, w.pool, w.executor); err != nil {
 		t.Fatal(err)
 	}
-	if err := w.schedule(ctx); err != nil {
+	if err := w.schedule(ctx, ctx); err != nil {
 		t.Fatal(err)
 	}
 	for _, ch := range []chan struct{}{recognizing, watching} {

@@ -26,6 +26,7 @@ var (
 )
 
 type Client struct {
+	Shutdown             <-chan struct{} // Prevent a new attempt while an existing POST drains.
 	http                 *http.Client
 	endpoint, key, model string
 }
@@ -158,6 +159,8 @@ func (c *Client) Transcribe(ctx context.Context, audio []byte, onAttempt func(fi
 		select {
 		case <-ctx.Done():
 			return "", ctx.Err()
+		case <-c.Shutdown:
+			return "", context.Canceled
 		case <-time.After(retry):
 		}
 	}
@@ -172,6 +175,11 @@ func (c *Client) send(ctx context.Context, body []byte, contentType string, firs
 	req.Header.Set("Content-Type", contentType)
 	if err := ctx.Err(); err != nil {
 		return "", 0, err
+	}
+	select {
+	case <-c.Shutdown:
+		return "", 0, context.Canceled
+	default:
 	}
 	if onAttempt != nil {
 		onAttempt(first)
