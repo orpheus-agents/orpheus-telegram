@@ -25,15 +25,22 @@ func TestPlans(t *testing.T) {
 		}
 	}
 	migrate("up")
-	migrate("down") // Group retirement and run IDs
-	migrate("down") // Reply context
-	migrate("down") // Reply address
-	migrate("down") // Message indexes
 	c, err := pgx.Connect(ctx, dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = c.Close(ctx) }()
+	// Stop at the initial schema even when new migrations are added.
+	for {
+		var version int
+		if err := c.QueryRow(ctx, "SELECT max(version_id) FROM goose_db_version WHERE is_applied").Scan(&version); err != nil {
+			t.Fatal(err)
+		}
+		if version == 1 {
+			break
+		}
+		migrate("down")
+	}
 	_, err = c.Exec(ctx, `
  INSERT INTO bots(bot_id) VALUES(1);
  INSERT INTO dialogs(bot_id,workflow,chat_id,last_seq)
@@ -88,6 +95,17 @@ func TestPlans(t *testing.T) {
 			explain(discardStaleProgress)
 		}
 		explain(albumTail, 42, "album", 0)
+		if stage == "before" {
+			explain(`SELECT seq FROM messages WHERE dialog_id=$1 AND ((seq>$3 AND is_trigger AND NOT excluded)
+ OR ready_at>$2 OR clarification IS NOT NULL) ORDER BY seq LIMIT 1`, 42, now, 0)
+			continue
+		}
+		if _, err := c.Exec(ctx, "UPDATE messages SET pending_voice='{}' WHERE dialog_id=42 AND seq=9800; ANALYZE messages"); err != nil {
+			t.Fatal(err)
+		}
+		explain(firstVoice, 42)
+		explain(triggerPage, 42, 0)
 		explain(protectedPosition, 42, now, 0)
+		explain(trimMessages, 42, 9000)
 	}
 }

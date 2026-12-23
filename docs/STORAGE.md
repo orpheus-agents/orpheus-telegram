@@ -41,6 +41,11 @@ cursor. The caller supplies the last frozen position for edits and a safe
 upper bound for trimming. Trim at most 256 rows at a time. Physical row
 addresses stay within a single SQL statement.
 
+Each pending recording gets a new revision UUID on insert and edit, even
+when its file metadata stays the same. Complete it under the dialog lock
+with the exact pending JSON read before the download. Ignore a zero row
+count. Edits and resets can reuse the same sequence number.
+
 ## Query plans
 
 Use `EXPLAIN (ANALYZE, BUFFERS)` on a disposable database after `ANALYZE`.
@@ -50,12 +55,13 @@ album lookup with no match. Run writes in a transaction and roll it back.
 The due queues use `dialogs_due` and `deliveries_due`. Recent history
 uses the message primary key in reverse order.
 
-Four partial indexes cover two sparse lookups.
+Five partial indexes cover sparse lookups.
 
-| Query | Plan after migration 2 |
+| Query | Plan after migration 7 |
 | --- | --- |
 | `AlbumTail` | Backward index-only scan on `messages_albums`, including excluded parts |
-| `ProtectedPosition` | BitmapOr of `messages_triggers`, `messages_ready` and `messages_pending` |
+| `ProtectedPosition` | Independent lookups on `messages_triggers`, `messages_ready`, `messages_pending` and `messages_voice` |
+| `FirstVoice` | Index scan on `messages_voice` |
 
 Reproduce the comparison on PostgreSQL 16 with `make test-integration`,
 then run the following command while the disposable database is up.
@@ -71,8 +77,8 @@ messages. With 20,000 delivery rows, the scheduler read 64 eligible
 parts using `deliveries_due` and joined their destinations via
 `dialogs_pkey`. No extra sort was required.
 
-Dialog 42 has 10,010 ordinary messages. Both message queries start
-at position zero and find no matching rows. Before migration 2 both
+Dialog 42 starts with 10,010 ordinary messages. The second stage adds a
+pending recording at position 9,800. Before migration 2 both
 primary key scans discarded 10,010 rows each. After migration neither
 plan discarded a row. Plans depend on table statistics and PostgreSQL
 version. Compare the actual plans when changing a query or index.
