@@ -21,10 +21,10 @@ type Content struct {
 
 type Origin struct {
 	Kind      string
-	ID        int64
-	Name      string
+	ID        int64  `yaml:"id,omitempty"`
+	Name      string `yaml:"name,omitempty"`
 	Date      int64
-	MessageID int64 `json:",omitzero"`
+	MessageID int64 `json:",omitzero" yaml:"message_id,omitempty"`
 }
 
 type File struct {
@@ -104,11 +104,11 @@ func (f File) Limit(limits config.Files) int64 {
 
 // Quote contains data from one visible reply, never a second request or a download.
 type Quote struct {
-	BotID  int64  `json:"bot_id,omitzero"`
+	BotID  int64  `json:"bot_id,omitzero" yaml:"bot_id,omitempty"`
 	Author string `json:"author"`
-	Text   string `json:"text,omitempty"`
-	Media  string `json:"media,omitempty"`
-	Name   string `json:"name,omitempty"`
+	Text   string `json:"text,omitempty" yaml:"text,omitempty"`
+	Media  string `json:"media,omitempty" yaml:"media,omitempty"`
+	Name   string `json:"name,omitempty" yaml:"name,omitempty"`
 }
 
 func (r *Router) quote(m *telego.Message, topic config.Topic) *Quote {

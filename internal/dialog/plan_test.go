@@ -56,7 +56,9 @@ func TestPlan(t *testing.T) {
 		t.Fatal(err)
 	}
 	var req api.CreateSession
-	if err := json.Unmarshal(s.Submit.Operation.Body, &req); err != nil || len(req.Messages) != 2 || !strings.Contains(req.Messages[1].Text, "first") {
+	if err := json.Unmarshal(s.Submit.Operation.Body, &req); err != nil || len(req.Messages) != 2 ||
+		!strings.HasPrefix(req.Messages[0].Text, "---\nrole: discussion\n") ||
+		!strings.HasSuffix(req.Messages[1].Text, "\n---\nfirst") {
 		t.Fatal(err)
 	}
 	s.Session = Snapshot{ID: uuid.NewString(), Revision: p.Revision, AllowMultipleRuns: true, MaxTokens: 1000, Latest: conversation.Run{Status: "completed"}, Target: s.Submit.Target}
@@ -88,6 +90,10 @@ func TestClarificationImport(t *testing.T) {
 	var m api.SendMessage
 	if err := json.Unmarshal(sub.Operation.Body, &m); err != nil || len(m.Messages) != 1 || !strings.Contains(m.Messages[0].Text, sub.Import.Reference(12)) {
 		t.Fatal(err)
+	}
+	if m.Messages[0].ExternalKey == nil || *m.Messages[0].ExternalKey != sub.Operation.Key.String() ||
+		!strings.HasPrefix(m.Messages[0].Text, "---\nmessages:\n") || !strings.Contains(m.Messages[0].Text, "> passive") {
+		t.Fatal(m.Messages)
 	}
 	p.MaxBytes = 1
 	if _, err := s.prepare(p, conversation.Clarify, rows, b); !errors.Is(err, conversation.ErrOversize) {
