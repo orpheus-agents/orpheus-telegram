@@ -1,0 +1,159 @@
+package dialog
+
+import (
+	"context"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/mymmrac/telego"
+	"github.com/orpheus-agents/orpheus-telegram/internal/config"
+	"github.com/orpheus-agents/orpheus-telegram/internal/store/db"
+	"github.com/orpheus-agents/orpheus-telegram/internal/telegram"
+)
+
+func voiceMessage(id int, author int64) *telego.Message {
+	return &telego.Message{MessageID: id, Date: time.Now().Unix(), Chat: telego.Chat{ID: -1, Type: "supergroup"}, From: &telego.User{ID: author}, Voice: &telego.Voice{Duration: 10, FileID: "file", FileSize: 4}}
+}
+func acceptMessage(t *testing.T, in *Inbox, m *telego.Message) {
+	t.Helper()
+	if err := in.Accept(t.Context(), []telego.Update{{UpdateID: m.MessageID, Message: m}}, telegram.Cursor{Offset: int64(m.MessageID) + 1, LastUpdate: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+}
+func voiceRow(t *testing.T, x *Executor, m *telego.Message) db.Dialog {
+	t.Helper()
+	row, err := db.New(x.DB).LockDialog(t.Context(), db.LockDialogParams{BotID: 99, Workflow: "ops", ChatID: m.Chat.ID, TopicID: int64(m.MessageThreadID)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return row
+}
+
+func TestVoiceBeforeQuestion(t *testing.T) {
+	for _, tc := range []struct {
+		mode   string
+		author int64
+		want   int
+	}{{"allowed", 7, 1}, {"allowed", 8, 0}, {"all", 8, 1}, {"addressed", 7, 0}} {
+		x, in, d := voiceFixture(t, tc.mode)
+		ctx := t.Context()
+		x.Voice.Transcribe = func(context.Context, []byte) (string, error) { return "Релиз в пятницу", nil }
+		m := voiceMessage(1, tc.author)
+		acceptMessage(t, in, m)
+		acceptMessage(t, in, m)
+		next := voiceMessage(2, 7)
+		next.Voice, next.Text = nil, "Орфей, когда релиз?"
+		acceptMessage(t, in, next)
+		if err := Recover(ctx, x.DB, func(int64) *Executor { return x }); err != nil {
+			t.Fatal(err)
+		}
+		cursor, err := in.Cursor(ctx)
+		if err != nil || cursor.Offset != 3 || d.calls != 0 {
+			t.Fatal(cursor, err, d.calls)
+		}
+		row := voiceRow(t, x, m)
+		if tc.want > 0 {
+			pending, err := db.New(x.DB).FirstVoice(ctx, row.ID)
+			if err != nil || pending.TelegramMessageID != 1 {
+				t.Fatal(pending, err)
+			}
+			if _, err := x.Step(ctx, row.ID); err != nil {
+				t.Fatal(err)
+			}
+		}
+		s, err := Load(voiceRow(t, x, m))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = s.Plan(ctx, db.New(x.DB), x.Policies["ops"], time.Now()); err != nil || s.Submit == nil {
+			t.Fatal(err)
+		}
+		body := string(s.Submit.Operation.Body)
+		if d.calls != tc.want || strings.Count(body, "Релиз в пятницу") != tc.want || !strings.Contains(body, next.Text) || tc.want > 0 && (strings.Index(body, "Релиз в пятницу") >= strings.Index(body, next.Text) || !strings.Contains(body, "source: voice") || !strings.Contains(body, "role: discussion") || !strings.Contains(body, "duration_seconds: 10")) {
+			t.Fatal(tc, d.calls)
+		}
+	}
+}
+
+func TestVoiceControlDuringDownload(t *testing.T) {
+	for _, cmd := range []string{"/stop", "/new"} {
+		x, in, _ := voiceFixture(t, "allowed")
+		m := voiceMessage(1, 7)
+		acceptMessage(t, in, m)
+		row := voiceRow(t, x, m)
+		x.Voice.Transcribe = func(context.Context, []byte) (string, error) {
+			stop := voiceMessage(2, 7)
+			stop.Voice, stop.Text = nil, cmd
+			stop.Entities = []telego.MessageEntity{{Type: "bot_command", Length: len(cmd)}}
+			acceptMessage(t, in, stop)
+			return "Орфей, поздно", nil
+		}
+		if _, err := x.Step(t.Context(), row.ID); err != nil {
+			t.Fatal(err)
+		}
+		rows, err := db.New(x.DB).RecentMessages(t.Context(), db.RecentMessagesParams{DialogID: row.ID, Through: 2})
+		if err != nil || len(rows) != 0 {
+			t.Fatal(cmd, rows, err)
+		}
+	}
+}
+
+func TestVoicePrivateFollowup(t *testing.T) {
+	x, in, _ := voiceFixture(t, "addressed")
+	m := voiceMessage(1, 7)
+	m.Chat = telego.Chat{ID: 7, Type: "private"}
+	m.IsTopicMessage, m.MessageThreadID = true, 9
+	acceptMessage(t, in, m)
+	x.Voice.Transcribe = func(context.Context, []byte) (string, error) { return "/new #fast", nil }
+	s, err := x.Step(t.Context(), voiceRow(t, x, m).ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := x.Policies["ops"]
+	s.Session = Snapshot{ID: uuid.NewString(), Revision: p.Revision, Target: config.TagTarget{Profile: "default", SandboxTemplate: "linux"}, MaxTokens: 1000}
+	s.Session.Latest.ID, s.Session.Latest.Status = uuid.NewString(), "running"
+	b, err := s.Plan(t.Context(), db.New(x.DB), p, time.Now())
+	if err != nil || s.Submit == nil || s.Submit.Import != nil || len(b.Tags) > 0 || s.Submit.Operation.RunID == uuid.Nil || !strings.Contains(string(s.Submit.Operation.Body), "/new #fast") {
+		t.Fatal(err, b)
+	}
+}
+
+func TestEditedVoiceCommandWithdrawsAddress(t *testing.T) {
+	ctx := t.Context()
+	x, in, d := voiceFixture(t, "addressed")
+	m := voiceMessage(1, 7)
+	m.Caption = "Орфей, first"
+	acceptMessage(t, in, m)
+	m.Caption = "/help"
+	m.CaptionEntities = []telego.MessageEntity{{Type: "bot_command", Length: 5}}
+	if err := in.Accept(ctx, []telego.Update{{UpdateID: 2, EditedMessage: m}}, telegram.Cursor{Offset: 3, LastUpdate: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	row := voiceRow(t, x, m)
+	if _, err := x.Step(ctx, row.ID); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := db.New(x.DB).RecentMessages(ctx, db.RecentMessagesParams{DialogID: row.ID, Through: 2})
+	if err != nil || d.calls != 0 || len(rows) > 0 && rows[0].IsTrigger {
+		t.Fatal(rows, d.calls, err)
+	}
+}
+
+func TestVoiceCaptionTag(t *testing.T) {
+	ctx := t.Context()
+	x, in, _ := voiceFixture(t, "allowed")
+	m := voiceMessage(1, 7)
+	m.Caption = "#fast"
+	m.CaptionEntities = []telego.MessageEntity{{Type: "hashtag", Length: 5}}
+	acceptMessage(t, in, m)
+	s, err := x.Step(ctx, voiceRow(t, x, m).ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := s.Plan(ctx, db.New(x.DB), x.Policies["ops"], time.Now())
+	if err != nil || len(b.Tags) != 1 || b.Tags[0] != "fast" {
+		t.Fatal(b, err)
+	}
+}

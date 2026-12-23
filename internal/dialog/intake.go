@@ -277,6 +277,13 @@ func incoming(m *telego.Message, d telegram.Decision, limits config.Files) (db.I
 		v.MediaGroupID = &m.MediaGroupID
 	}
 	var err error
+	if d.RecordVoice {
+		voice := m.Voice
+		v.PendingVoice, err = json.Marshal(recording{FileID: clean(voice.FileID), Seconds: voice.Duration, Size: voice.FileSize, Addressed: d.Addressed})
+		if err != nil {
+			return v, err
+		}
+	}
 	if d.Quote != nil {
 		v.ReplyContext, err = json.Marshal(d.Quote)
 		if err != nil {
