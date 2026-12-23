@@ -17,7 +17,16 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
+type Voice struct {
+	Mode              string        `yaml:"mode"`
+	MaxDuration       time.Duration `yaml:"max_duration"`
+	ShowTranscription bool          `yaml:"show_transcription"`
+}
+
+func (v Voice) Enabled() bool { return v.Mode != "" && v.Mode != "disabled" }
+
 type Workflow struct {
+	Voice    Voice  `yaml:"voice"`
 	ID       string `yaml:"id"`
 	Telegram struct {
 		BotID    *int64 `yaml:"bot_id"`
@@ -132,6 +141,7 @@ func parseWorkflow(raw []byte) (Workflow, error) {
 		return empty, errors.New("unclosed YAML front matter")
 	}
 	w := Workflow{
+		Voice:          Voice{Mode: "disabled", MaxDuration: 10 * time.Minute},
 		StartOnMention: true, SendCommentary: true, MaxConcurrentRuns: 10, InitialContextTokens: 100000,
 		RunTimeoutSeconds: 3600, HookTimeoutSeconds: 120, MaxSessionTokens: 100000000,
 		Files: Files{Service: "telegram", MaxFileBytes: 10 << 20, MaxImageBytes: 20 << 20, MaxBatchBytes: 100 << 20},
@@ -224,6 +234,18 @@ func (w Workflow) validate() error {
 	}
 	if w.MessageBatchWindow < 0 || w.MaxConcurrentRuns < 1 || w.InitialContextTokens < 64 || w.RunTimeoutSeconds < 1 || w.HookTimeoutSeconds < 1 || w.MaxSessionTokens < 1 {
 		return errors.New("invalid workflow limits")
+	}
+	switch w.Voice.Mode {
+	case "disabled", "addressed", "all":
+	case "allowed":
+		if len(w.AllowedUserIDs) == 0 && (len(w.AllowedChatIDs) > 0 || len(w.AllowedTopics) > 0) {
+			return errors.New("voice.mode allowed requires allowed_user_ids in groups")
+		}
+	default:
+		return errors.New("invalid voice.mode")
+	}
+	if w.Voice.MaxDuration <= 0 {
+		return errors.New("voice.max_duration must be positive")
 	}
 	f := w.Files
 	if slices.Contains(w.Services, f.Service) {

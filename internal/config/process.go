@@ -9,7 +9,12 @@ import (
 	"strings"
 )
 
+type Transcription struct {
+	Key, Model, BaseURL, ProxyURL string
+}
+
 type Process struct {
+	Transcription   Transcription
 	Listen          string
 	DatabaseURL     string
 	OrpheusURL      string
@@ -21,6 +26,12 @@ type Process struct {
 
 func LoadProcess() (Process, error) {
 	p := Process{
+		Transcription: Transcription{
+			Key:      os.Getenv("TRANSCRIPTION_API_KEY"),
+			Model:    cmp.Or(os.Getenv("TRANSCRIPTION_MODEL"), "gpt-transcribe"),
+			BaseURL:  cmp.Or(os.Getenv("TRANSCRIPTION_BASE_URL"), "https://api.openai.com/v1"),
+			ProxyURL: os.Getenv("TRANSCRIPTION_PROXY_URL"),
+		},
 		DatabaseURL: os.Getenv("DATABASE_URL"),
 		OrpheusURL:  os.Getenv("ORPHEUS_BASE_URL"),
 		OrpheusKey:  os.Getenv("ORPHEUS_API_KEY"),
@@ -44,6 +55,9 @@ func LoadProcess() (Process, error) {
 		return Process{}, err
 	}
 	for _, w := range p.Workflows {
+		if w.Voice.Enabled() && strings.TrimSpace(p.Transcription.Key) == "" {
+			return Process{}, errors.New("TRANSCRIPTION_API_KEY is required for voice workflows")
+		}
 		if strings.TrimSpace(os.Getenv(w.Telegram.TokenEnv)) == "" {
 			return Process{}, errors.New("missing token in " + w.Telegram.TokenEnv)
 		}

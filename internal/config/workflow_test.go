@@ -197,3 +197,20 @@ func TestExpectedBot(t *testing.T) {
 		t.Fatal(w.Telegram)
 	}
 }
+
+func TestVoiceConfiguration(t *testing.T) {
+	if got := workflow(t, "").Voice; got != (Voice{Mode: "disabled", MaxDuration: 10 * time.Minute}) || got.Enabled() {
+		t.Fatal(got)
+	}
+	for _, mode := range []string{"allowed", "addressed", "all"} {
+		w := workflow(t, "allowed_chat_ids: [-1]\nallowed_user_ids: [2]\nvoice: {mode: "+mode+", max_duration: 30s, show_transcription: true}")
+		if !w.Voice.Enabled() || w.Voice.Mode != mode || !w.Voice.ShowTranscription || w.Voice.MaxDuration != 30*time.Second {
+			t.Fatal(w.Voice)
+		}
+	}
+	for _, fields := range []string{"voice: {mode: open}", "voice: {max_duration: -1s}", "voice: {api_key: SECRET}", "allowed_chat_ids: [-1]\nvoice: {mode: allowed}", "allowed_topics: [{chat_id: -1, topic_id: 1}]\nvoice: {mode: allowed}"} {
+		if _, err := parseWorkflow([]byte(base + fields + "\n---\n")); err == nil {
+			t.Fatal(fields)
+		}
+	}
+}

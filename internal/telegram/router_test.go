@@ -315,3 +315,48 @@ func TestDeniedGroupMedia(t *testing.T) {
 		t.Fatal(c)
 	}
 }
+
+func TestVoiceAccess(t *testing.T) {
+	for _, mode := range []string{"disabled", "addressed", "allowed", "all"} {
+		r := router(t)
+		v := r.triggers["ops"]
+		v.voice.Mode = mode
+		r.triggers["ops"] = v
+		for _, tc := range []struct {
+			id, chat, topic              int64
+			addressed, selected, allowed bool
+		}{
+			{1, 1, 7, true, true, true}, {2, 2, 0, true, false, false}, {1, -1, 42, true, false, false},
+			{1, -1, 0, true, true, true}, {1, -1, 0, false, mode != "addressed", mode != "addressed"},
+			{2, -1, 0, true, mode == "all", false}, {2, -1, 0, false, mode == "all", false},
+			{0, -1, 0, false, false, false}, {99, -1, 0, true, false, false},
+		} {
+			got, invoke := r.VoiceAccess("ops", config.Topic{ChatID: tc.chat, TopicID: tc.topic}, config.Sender{ID: tc.id}, tc.addressed)
+			if got != (mode != "disabled" && tc.selected) || invoke != (mode != "disabled" && tc.allowed) {
+				t.Error(mode, tc, got, invoke)
+			}
+		}
+		for _, sender := range []config.Sender{{ID: 1, IsBot: true}, {ID: 1, OnBehalfOfChat: true}} {
+			if ok, _ := r.VoiceAccess("ops", config.Topic{ChatID: -1}, sender, true); ok {
+				t.Error(mode, sender)
+			}
+		}
+	}
+}
+
+func TestVoiceTrigger(t *testing.T) {
+	r := router(t)
+	for _, tc := range []struct {
+		text                       string
+		addressed, forwarded, want bool
+	}{
+		{"ОРФЕЙ, проверь", false, false, true}, {"ops-42!", false, false, true}, {"Орфейка", false, false, false}, {"там Орфей", false, false, false}, {"так\nОрфей", false, false, false}, {"Орфей", false, true, false}, {"/new #fast", false, false, false}, {"привет", true, true, true},
+	} {
+		if r.VoiceTrigger("ops", tc.text, tc.addressed, tc.forwarded) != tc.want {
+			t.Error(tc)
+		}
+	}
+	if !r.VoiceTrigger("all", "hello", false, false) {
+		t.Error("start_on_mention false")
+	}
+}

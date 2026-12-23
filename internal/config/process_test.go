@@ -54,3 +54,20 @@ func TestListenAddress(t *testing.T) {
 		}
 	}
 }
+
+func TestVoiceProcess(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "ops.md"), []byte(base+"voice: {mode: all}\n---\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for name, value := range map[string]string{"WORKFLOWS_DIR": dir, "OPS_TOKEN": "test", "DATABASE_URL": "db", "ORPHEUS_BASE_URL": "url", "ORPHEUS_API_KEY": "key", "TELEGRAM_PROXY_URL": "https://other", "TRANSCRIPTION_API_KEY": "", "TRANSCRIPTION_BASE_URL": "", "TRANSCRIPTION_PROXY_URL": "", "TRANSCRIPTION_MODEL": ""} {
+		t.Setenv(name, value)
+	}
+	if _, err := LoadProcess(); err == nil || !strings.Contains(err.Error(), "TRANSCRIPTION_API_KEY") {
+		t.Fatal(err)
+	}
+	t.Setenv("TRANSCRIPTION_API_KEY", "test")
+	if p, err := LoadProcess(); err != nil || p.Transcription != (Transcription{"test", "gpt-transcribe", "https://api.openai.com/v1", ""}) {
+		t.Fatal("wrong defaults", err)
+	}
+}
