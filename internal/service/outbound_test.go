@@ -569,7 +569,7 @@ func TestRevokedDelayedCommandDoesNotBlockAnswer(t *testing.T) {
 }
 
 func TestStopSnapshotBeforeStreamExit(t *testing.T) {
-	for _, first := range []string{"poll", "stream"} {
+	for _, first := range []string{"poll", "poll-before-older-terminal", "stream"} {
 		t.Run(first, func(t *testing.T) {
 			w, _, rows := fixture(t)
 			ctx := t.Context()
@@ -583,7 +583,11 @@ func TestStopSnapshotBeforeStreamExit(t *testing.T) {
 					_, _ = fmt.Fprintf(out, `{"run_id":"%s","status":"cancelled"}`, rid)
 				case strings.HasSuffix(r.URL.Path, "/events/stream"):
 					out.Header().Set("Content-Type", "text/event-stream")
-					for i, body := range []string{fmt.Sprintf(`{"id":"%s","session_id":"%s","status":"cancelling"}`, rid, sid), result} {
+					previous := fmt.Sprintf(`{"id":"%s","session_id":"%s","status":"cancelling"}`, rid, sid)
+					if first == "poll-before-older-terminal" {
+						previous = strings.Replace(result, `"total_tokens":42`, `"total_tokens":20`, 1)
+					}
+					for i, body := range []string{previous, result} {
 						_, _ = fmt.Fprintf(out, "id: %d\ndata: {\"id\":\"%d\",\"session_id\":\"%s\",\"type\":\"run.updated\",\"data\":%s}\n\n", i+1, i+1, sid, body)
 					}
 				default:
@@ -608,7 +612,7 @@ func TestStopSnapshotBeforeStreamExit(t *testing.T) {
 			if err != nil || !pending.Active() || pending.Cancel == nil {
 				t.Fatal(pending, err)
 			}
-			if first == "poll" {
+			if first != "stream" {
 				if _, err := x.Step(ctx, s.ID); err != nil {
 					t.Fatal(err)
 				}
@@ -620,7 +624,7 @@ func TestStopSnapshotBeforeStreamExit(t *testing.T) {
 				t.Fatal(err)
 			}
 			got, err := dialog.Load(row)
-			if err != nil || got.Active() || got.Cancel != nil || got.Session.TotalTokens != 42 || !got.Session.Answered {
+			if err != nil || got.Active() || got.Cancel != nil || got.Session.TotalTokens != 42 || got.Session.RunTokens != 42 || !got.Session.Answered {
 				t.Fatal(got.Session, err)
 			}
 			parts, err := q.DueParts(ctx, 10)

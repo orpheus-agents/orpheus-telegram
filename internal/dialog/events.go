@@ -95,8 +95,11 @@ func (s *State) runEvent(ctx context.Context, q *db.Queries, c *localize.Catalog
 	if r.Error != nil {
 		run.ErrorCode = r.Error.Code
 	}
-	s.Session.TotalTokens += r.Usage.TotalTokens - s.Session.RunTokens
-	s.Session.RunTokens = r.Usage.TotalTokens
+	// The stream can lag behind the cancellation lookup even on terminal events.
+	if r.Usage.TotalTokens > s.Session.RunTokens {
+		s.Session.TotalTokens += r.Usage.TotalTokens - s.Session.RunTokens
+		s.Session.RunTokens = r.Usage.TotalTokens
+	}
 	s.Session.Latest = run
 	store.Wake(&s.Dialog, time.Now())
 	if s.Active() {

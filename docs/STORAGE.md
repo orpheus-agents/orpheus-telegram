@@ -19,7 +19,9 @@ After `/stop`, either the event stream or a run lookup can deliver the terminal
 snapshot first. Both paths save usage and queue the final answer in the same
 transaction that clears cancellation. A status-only response triggers a lookup
 for a retained run. Only stream events advance the cursor. A late update cannot
-reactivate the run or repeat the command reply. A reset discards the old output.
+reactivate the run or repeat the command reply. The connector keeps the highest
+token count observed for that run, even if an older terminal event follows
+the lookup. A reset discards the old output.
 
 ## Test migrations
 
