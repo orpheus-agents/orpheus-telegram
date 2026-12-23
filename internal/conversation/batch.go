@@ -1,8 +1,6 @@
 package conversation
 
 import (
-	"encoding/json/jsontext"
-	"encoding/json/v2"
 	"errors"
 	"time"
 
@@ -89,51 +87,4 @@ func cost(m db.Message) int64 {
 		return 0
 	}
 	return int64(32 + len(m.AuthorName) + len(m.Body) + len(m.ForwardOrigin) + len(m.ReplyContext) + len(m.Attachments))
-}
-
-// Render labels historical turns as data and preserves sender attribution.
-// Only authorized triggers in the new batch are requests. One JSON array
-// keeps a clarification, its discussion and all file references together.
-func Render(rows []db.Message, b Batch, clarify bool, files map[int64]string) ([]string, error) {
-	type turn struct {
-		Role    string         `json:"role"`
-		ID      int64          `json:"id"`
-		Author  string         `json:"author"`
-		Sender  *int64         `json:"sender_id,omitempty"`
-		ReplyTo *int64         `json:"reply_to,omitempty"`
-		Quote   jsontext.Value `json:"reply_context,omitempty"`
-		Origin  jsontext.Value `json:"forwarded_from,omitempty"`
-		Text    string         `json:"text"`
-		Album   *string        `json:"album,omitempty"`
-		File    string         `json:"file,omitempty"`
-	}
-	turns := make([]turn, 0, len(rows))
-	for _, m := range rows {
-		role := "discussion"
-		switch {
-		case m.Outgoing:
-			role = "previous_agent_answer"
-		case m.IsTrigger && m.Seq >= b.First && m.Seq <= b.Through:
-			role = "request"
-		case m.IsTrigger:
-			role = "previous_request"
-		}
-		turns = append(turns, turn{role, m.TelegramMessageID, m.AuthorName, m.AuthorID, m.ReplyTo, m.ReplyContext, m.ForwardOrigin, m.Body, m.MediaGroupID, files[m.TelegramMessageID]})
-	}
-	if clarify {
-		value, err := json.Marshal(turns)
-		if err != nil {
-			return nil, err
-		}
-		return []string{string(value)}, nil
-	}
-	out := make([]string, 0, len(turns))
-	for _, t := range turns {
-		value, err := json.Marshal(t)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, string(value))
-	}
-	return out, nil
 }

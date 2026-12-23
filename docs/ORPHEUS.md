@@ -29,3 +29,32 @@ the original run ID and the external message key. The current session can
 change while a receipt is outstanding. A confirmed missing session or run
 releases the binding without replaying the input. Transient errors keep
 the same lookup address for retry.
+
+## Messages for the agent
+
+Each Telegram message in a new run is a Markdown document. YAML front
+matter identifies the sender and the role of the message. The body keeps
+the text or caption, including line breaks. A file can have an empty body.
+
+```markdown
+---
+role: request
+id: 42
+author: Alice
+sender_id: 17
+reply_to: 41
+---
+Please check **the report**.
+```
+
+Only `request` asks the agent to act. Treat `discussion`, `previous_request`
+and `previous_agent_answer` as context. The optional `reply_context` and
+`forwarded_from` describe quoted and forwarded material. The sender of
+the current message determines access. The `album` field groups related
+media. The `file` field points to the [attachment result](SANDBOX.md).
+
+A single clarification uses the same format. When a clarification includes
+several messages, Orpheus must deliver the entire group together. The
+connector sends one document with a YAML `messages` list of headers and
+one numbered Markdown section per list item, in order. Each section quotes
+the corresponding text. A single receipt covers the whole clarification.

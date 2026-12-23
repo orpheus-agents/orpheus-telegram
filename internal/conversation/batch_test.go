@@ -65,32 +65,6 @@ func TestWindow(t *testing.T) {
 	}
 }
 
-func TestRender(t *testing.T) {
-	rows := []db.Message{
-		{Seq: 1, TelegramMessageID: 10, IsTrigger: true, Body: "old"},
-		{Seq: 2, TelegramMessageID: 12, Outgoing: true, Body: "answer"},
-		{Seq: 3, TelegramMessageID: 13, Body: "discussion", ForwardOrigin: []byte(`{"Name":"Other"}`)},
-		{Seq: 4, TelegramMessageID: 14, IsTrigger: true, AuthorName: "Bob", AuthorID: new(int64(42)), ReplyTo: new(int64(12)), ReplyContext: []byte(`{"text":"quote"}`), Body: "new"},
-	}
-	b := Batch{First: 4, Through: 4}
-	messages, err := Render(rows, b, false, map[int64]string{14: "report.pdf"})
-	if err != nil || len(messages) != 4 {
-		t.Fatal(messages, err)
-	}
-	for i, role := range []string{"previous_request", "previous_agent_answer", "discussion", "request"} {
-		if !strings.Contains(messages[i], `"role":"`+role+`"`) {
-			t.Fatal(messages[i])
-		}
-	}
-	if !strings.Contains(messages[2], `"forwarded_from":{"Name":"Other"}`) || !strings.Contains(messages[3], `"reply_to":12`) || !strings.Contains(messages[3], "report.pdf") || !strings.Contains(messages[3], `"reply_context":{"text":"quote"}`) {
-		t.Fatal(messages)
-	}
-	clarification, err := Render(rows[2:], b, true, nil)
-	if err != nil || len(clarification) != 1 || strings.Count(clarification[0], `"role":`) != 2 || strings.Contains(clarification[0], "old") {
-		t.Fatal(clarification, err)
-	}
-}
-
 func TestWindowStopsAtBatch(t *testing.T) {
 	rows := []db.Message{
 		{Seq: 1, Part: 1, IsTrigger: true},
@@ -99,20 +73,5 @@ func TestWindowStopsAtBatch(t *testing.T) {
 	selected, err := Window(rows, NextBatch(rows, 0), 20)
 	if err != nil || len(selected) != 1 || selected[0].Seq != 1 {
 		t.Fatal(selected, err)
-	}
-}
-
-func TestRenderAlbums(t *testing.T) {
-	rows := []db.Message{
-		{Seq: 1, TelegramMessageID: 1, MediaGroupID: new("a"), Body: "caption", IsTrigger: true},
-		{Seq: 1, TelegramMessageID: 2, MediaGroupID: new("a")},
-		{Seq: 2, TelegramMessageID: 3, MediaGroupID: new("b")},
-	}
-	for _, clarify := range []bool{false, true} {
-		messages, err := Render(rows, Batch{First: 1, Through: 2}, clarify, nil)
-		s := strings.Join(messages, ",")
-		if err != nil || strings.Count(s, `"album":"a"`) != 2 || strings.Count(s, `"album":"b"`) != 1 || strings.Count(s, "caption") != 1 {
-			t.Fatal(messages, err)
-		}
 	}
 }

@@ -1,6 +1,9 @@
 package dialog
 
 import (
+	"bytes"
+	"encoding/json/v2"
+	"strings"
 	"testing"
 	"time"
 
@@ -64,12 +67,19 @@ func TestTransferAfterRestart(t *testing.T) {
 			if !s.Submit.Transfer || s.Submit.Batch.First != 3 || s.Submit.From != 2 {
 				t.Fatal(s.Submit.Batch)
 			}
+			var next api.CreateRun
+			body := s.Submit.Operation.Body
+			if err := json.Unmarshal(body, &next); err != nil || len(next.Messages) != 2 ||
+				!strings.HasPrefix(next.Messages[0].Text, "---\nrole: discussion\n") ||
+				!strings.HasPrefix(next.Messages[1].Text, "---\nrole: request\n") {
+				t.Fatal(next.Messages, err)
+			}
 			key := s.Submit.Operation.Key
 			if err := s.Save(ctx, q); err != nil {
 				t.Fatal(err)
 			}
 			restart()
-			if _, err := s.Plan(ctx, q, p, time.Now()); err != nil || s.Submit.Operation.Key != key {
+			if _, err := s.Plan(ctx, q, p, time.Now()); err != nil || s.Submit.Operation.Key != key || !bytes.Equal(body, s.Submit.Operation.Body) {
 				t.Fatal(err)
 			}
 			if err := s.Accepted(ctx, q, key, api.Accepted{SessionID: sid, RunID: uuid.New(), MessageID: uuid.New()}); err != nil {
