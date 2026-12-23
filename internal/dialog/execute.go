@@ -257,6 +257,9 @@ func (x *Executor) step(ctx context.Context, id int64) (State, error) {
 			return nil
 		}
 		if sendErr == nil {
+			if !sub.Transfer && p.Workflow.Voice.ShowTranscription && p.Workflow.Voice.Enabled() {
+				current.Display = sub.Batch
+			}
 			return current.Accepted(ctx, q, op.Key, accepted)
 		}
 		e, _ := errors.AsType[*orpheus.Error](sendErr)

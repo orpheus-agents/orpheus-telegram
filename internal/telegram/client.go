@@ -137,6 +137,7 @@ func (c *Client) Typing(ctx context.Context, topic config.Topic) error {
 var ErrWrongDestination = errors.New("unexpected chat or topic in Telegram receipt")
 
 type SendOptions struct {
+	QuoteOffset  int // UTF-16 offset of a transcript body after the header.
 	Rich, Silent bool
 	ReplyTo      *int64
 }
@@ -146,15 +147,20 @@ type SendOptions struct {
 func (c *Client) Send(ctx context.Context, topic config.Topic, body string, opts SendOptions) (int64, error) {
 	chat := telego.ChatID{ID: topic.ChatID}
 	var reply *telego.ReplyParameters
-	if topic.ChatID < 0 && opts.ReplyTo != nil {
-		reply = &telego.ReplyParameters{MessageID: int(*opts.ReplyTo), AllowSendingWithoutReply: true}
+	if (topic.ChatID < 0 || opts.QuoteOffset > 0) && opts.ReplyTo != nil {
+		reply = &telego.ReplyParameters{MessageID: int(*opts.ReplyTo), AllowSendingWithoutReply: opts.QuoteOffset == 0}
 	}
 	var m *telego.Message
 	var err error
 	if opts.Rich {
 		m, err = c.bot.SendRichMessage(ctx, &telego.SendRichMessageParams{ChatID: chat, MessageThreadID: threadID(topic), DisableNotification: opts.Silent, ReplyParameters: reply, RichMessage: telego.InputRichMessage{Markdown: body}})
 	} else {
-		m, err = c.bot.SendMessage(ctx, &telego.SendMessageParams{ChatID: chat, MessageThreadID: threadID(topic), DisableNotification: opts.Silent, ReplyParameters: reply, Text: body})
+		params := &telego.SendMessageParams{ChatID: chat, MessageThreadID: threadID(topic), DisableNotification: opts.Silent, ReplyParameters: reply, Text: body}
+		if opts.QuoteOffset > 0 {
+			params.LinkPreviewOptions = &telego.LinkPreviewOptions{IsDisabled: true}
+			params.Entities = []telego.MessageEntity{{Type: telego.EntityTypeExpandableBlockquote, Offset: opts.QuoteOffset, Length: units(body) - opts.QuoteOffset}}
+		}
+		m, err = c.bot.SendMessage(ctx, params)
 	}
 	if err != nil {
 		return 0, safeError(ctx, err)

@@ -169,6 +169,9 @@ func (w *workers) schedule(ctx context.Context) error {
 			if s.ID == 0 || op.Err() != nil {
 				return
 			}
+			if b, ok := w.bots[s.BotID]; ok && err == nil && s.Display.First > 0 {
+				w.group.Go(func() { w.display(ctx, b, s) })
+			}
 			if err == nil && s.StartedRun {
 				slog.InfoContext(ctx, "Orpheus run accepted", "bot_id", s.BotID, "dialog_id", s.ID, "chat_id", telemetry.Chat(s.ChatID), "topic_id", s.TopicID, "workflow", s.Workflow, "message_id", s.Session.Anchor, "run_id", s.Session.Latest.ID)
 			}
@@ -315,4 +318,29 @@ func (w *workers) interrupt(id int64, reset bool) {
 		}
 	}
 	w.notify()
+}
+
+// Display runs independently from final delivery. Check generation before
+// each part, including when a reset raced the initial history lookup.
+func (w *workers) display(ctx context.Context, b bot, s dialog.State) {
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	q := db.New(w.pool)
+	rows, err := q.NewMessages(ctx, db.NewMessagesParams{DialogID: s.ID, ProcessedThrough: s.Display.First - 1, Through: s.Display.Through})
+	if err != nil {
+		return
+	}
+	for _, m := range rows {
+		if m.VoiceSeconds == 0 || !m.IsTrigger || len(m.ForwardOrigin) != 0 {
+			continue
+		}
+		telegram.Transcript(b.executor.Catalog, m.VoiceSeconds, m.Body, func(body string, offset int) bool {
+			ok, err := q.CurrentGeneration(ctx, db.CurrentGenerationParams{ID: s.ID, Generation: s.Generation})
+			if err != nil || !ok {
+				return false
+			}
+			_, err = b.client.Send(ctx, config.Topic{ChatID: s.ChatID, TopicID: s.TopicID}, body, telegram.SendOptions{Silent: true, ReplyTo: &m.TelegramMessageID, QuoteOffset: offset})
+			return err == nil
+		})
+	}
 }

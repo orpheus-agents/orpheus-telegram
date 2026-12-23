@@ -9,6 +9,22 @@ import (
 	"context"
 )
 
+const currentGeneration = `-- name: CurrentGeneration :one
+SELECT EXISTS (SELECT 1 FROM dialogs WHERE id=$1 AND generation=$2)
+`
+
+type CurrentGenerationParams struct {
+	ID         int64
+	Generation int64
+}
+
+func (q *Queries) CurrentGeneration(ctx context.Context, arg CurrentGenerationParams) (bool, error) {
+	row := q.db.QueryRow(ctx, currentGeneration, arg.ID, arg.Generation)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const currentSubmission = `-- name: CurrentSubmission :one
 SELECT EXISTS (SELECT 1 FROM dialogs WHERE id=$1 AND generation=$2
  AND pending_operation #>> '{Operation,Key}' = $3::text)
