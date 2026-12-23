@@ -11,7 +11,14 @@ import (
 
 // Recovery visits every bot in this database, including removed bots.
 // Keep the session lock on a dedicated connection until all workers exit.
-const workerLock int64 = 4857668146154
+const (
+	workerLock    int64 = 4857668146154
+	probeInterval       = time.Second
+	probeTimeout        = 2 * time.Second
+	// Allow one detection window, five seconds to save delivery receipts
+	// and a scheduling margin. This is a grace period, not a fencing token.
+	takeoverGrace = probeInterval + probeTimeout + 5*time.Second + time.Second
+)
 
 func withOwnership(ctx context.Context, cfg *pgx.ConnConfig, run func(context.Context) error) error {
 	connect, cancel := context.WithTimeout(ctx, 10*time.Second)
@@ -50,6 +57,21 @@ func withOwnership(ctx context.Context, cfg *pgx.ConnConfig, run func(context.Co
 		}
 	}
 	slog.InfoContext(ctx, "Telegram worker lock acquired")
+	// A backend can die while its client is still polling on another socket.
+	select {
+	case <-ctx.Done():
+		return context.Cause(ctx)
+	case <-time.After(takeoverGrace):
+	}
+	check, cancel := context.WithTimeout(ctx, probeTimeout)
+	err = conn.Ping(check)
+	cancel()
+	if ctx.Err() != nil {
+		return context.Cause(ctx)
+	}
+	if err != nil {
+		return errors.New("worker lock connection lost before recovery")
+	}
 	ctx, stop := context.WithCancelCause(ctx)
 	done := make(chan struct{})
 	go func() {
@@ -58,9 +80,11 @@ func withOwnership(ctx context.Context, cfg *pgx.ConnConfig, run func(context.Co
 			select {
 			case <-ctx.Done():
 				return
-			case <-time.After(time.Second):
+			case <-time.After(probeInterval):
 			}
-			probe, cancel := context.WithTimeout(ctx, 2*time.Second)
+			// Canceling pgx during I/O can close the lock connection
+			// before run has drained its workers.
+			probe, cancel := context.WithTimeout(context.WithoutCancel(ctx), probeTimeout)
 			err := conn.Ping(probe)
 			cancel()
 			if err != nil {

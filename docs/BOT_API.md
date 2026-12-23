@@ -32,7 +32,9 @@ command replies. Agent answers use the durable PostgreSQL queue.
 Both `validate` and `serve` check each workflow's optional `telegram.bot_id`
 against `getMe` and call `getWebhookInfo` once per bot before recovery.
 Remove any active webhook before switching to polling. The connector
-never changes it. A 401, 403 or 409 during polling stops the process.
+never changes it. A 401 or 403 during polling stops the process.
+The connector retries a 409 on the first poll once to allow a previous
+poll to finish. Any later 409 stops the process.
 Check the token, webhook and other pollers before restarting.
 
 ## Receipts and commentary

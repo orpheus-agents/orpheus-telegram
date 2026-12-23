@@ -243,6 +243,7 @@ func (b refusedBot) Poll(ctx context.Context, c telegram.Cursor) ([]telego.Updat
 	case <-ctx.Done():
 		return nil, c, ctx.Err()
 	}
+	b.attempts.Add(1)
 	return nil, c, &telegram.APIError{Code: b.code}
 }
 func TestPollingRefused(t *testing.T) {
@@ -281,6 +282,13 @@ func TestPollingRefused(t *testing.T) {
 		}
 		if e, ok := errors.AsType[*telegram.APIError](err); !ok || e.Code != code {
 			t.Fatal(code, err)
+		}
+		want := int32(1)
+		if code == 409 {
+			want = 2
+		}
+		if attempts := tg.attempts.Load(); attempts != want {
+			t.Fatalf("code %d: got %d attempts, want %d", code, attempts, want)
 		}
 	}
 }

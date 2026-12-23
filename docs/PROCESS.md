@@ -31,7 +31,13 @@ Before recovering dialogs, the process takes a database-wide advisory lock.
 A replacement waits for the previous process to exit, retrying every second.
 While waiting, health returns 200 and readiness returns 503. The owner checks
 its connection every second with a two-second timeout. A failed check cancels
-the workers and stops the process. This cannot protect two deployments using
+the workers and stops the process. During normal shutdown the process holds
+the lock until workers finish saving delivery receipts.
+
+After acquiring the lock, the new process waits nine seconds and checks the
+connection before recovery. This gives a previous owner time to detect a
+lost session and save receipts. A longer OS pause or network outage can
+still allow overlapping work. The lock cannot protect two deployments using
 the same token with different databases. Stop any older version without a
 lock before starting the first protected instance.
 

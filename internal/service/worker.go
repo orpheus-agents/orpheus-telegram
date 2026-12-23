@@ -100,11 +100,14 @@ func (w *workers) run(ctx context.Context) error {
 }
 
 func (w *workers) poll(ctx context.Context, id int64, b bot) error {
+	firstPoll := true
 	for ctx.Err() == nil {
+		initial := firstPoll
 		cursor, err := b.inbox.Cursor(ctx)
 		if err == nil {
 			page, next, e := b.client.Poll(ctx, cursor)
 			err = e
+			firstPoll = false
 			if err == nil && len(page) > 0 {
 				out, e := b.inbox.Accept(ctx, page, next)
 				err = e
@@ -120,8 +123,8 @@ func (w *workers) poll(ctx context.Context, id int64, b bot) error {
 		if err != nil && ctx.Err() == nil {
 			delay := time.Second
 			if e, ok := errors.AsType[*telegram.APIError](err); ok {
-				switch e.Code {
-				case 401, 403, 409:
+				// A canceled long poll can briefly outlive its owner at Telegram.
+				if e.Code == 401 || e.Code == 403 || (e.Code == 409 && !initial) {
 					slog.ErrorContext(ctx, "Telegram polling stopped, check token, webhook and competing pollers", "bot_id", id, "code", e.Code)
 					return e
 				}
