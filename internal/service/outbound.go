@@ -37,12 +37,25 @@ func (w *workers) scheduleReplies(ctx context.Context, q *db.Queries) (map[addre
 	pending := make(map[address]bool, len(rows))
 	for _, row := range rows {
 		key := address{row.BotID, config.Topic{ChatID: row.ChatID, TopicID: row.TopicID}}
-		pending[key] = true
-		if !row.Due {
-			continue
-		}
 		b, ok := w.bots[key.bot]
 		if !ok {
+			continue
+		}
+		if row.Workflow != "" {
+			kind := "supergroup"
+			if row.ChatID > 0 {
+				kind = "private"
+			}
+			workflow, allowed := b.executor.Routes.Resolve(kind, key.topic, config.Sender{ID: row.SenderID, IsBot: row.SenderBot})
+			if !allowed || workflow != row.Workflow {
+				if err := q.DeleteReply(scan, db.DeleteReplyParams{ID: row.ID, Attempts: row.Attempts}); err != nil {
+					return nil, err
+				}
+				continue
+			}
+		}
+		pending[key] = true
+		if !row.Due {
 			continue
 		}
 		send, stop := context.WithCancel(ctx)
@@ -66,41 +79,31 @@ func dispatchReply(ctx context.Context, q *db.Queries, b bot, topic config.Topic
 	defer cancel()
 	if row.Attempts >= delivery.MaxAttempts {
 		slog.WarnContext(ctx, "Telegram command reply attempts exhausted")
-		return q.DeleteReply(claim, row.ID)
+		return q.DeleteReply(claim, db.DeleteReplyParams{ID: row.ID, Attempts: row.Attempts})
 	}
-	r, err := q.AttemptReply(claim, db.AttemptReplyParams{ID: row.ID, Attempts: row.Attempts})
+	body, err := q.AttemptReply(claim, db.AttemptReplyParams{ID: row.ID, Attempts: row.Attempts})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	if r.Workflow != "" {
-		kind := "supergroup"
-		if topic.ChatID > 0 {
-			kind = "private"
-		}
-		workflow, allowed := b.executor.Routes.Resolve(kind, topic, config.Sender{ID: r.SenderID, IsBot: r.SenderBot})
-		if !allowed || workflow != r.Workflow {
-			return q.DeleteReply(claim, row.ID)
-		}
-	}
-	_, sendErr := b.client.Send(ctx, topic, r.Body, telegram.SendOptions{})
-	// Finish a confirmed send even if shutdown raced the response. A
-	// cancelled call without a receipt stays queued for the next process.
-	if sendErr != nil && ctx.Err() != nil {
-		return ctx.Err()
+	_, sendErr := b.client.Send(ctx, topic, body, telegram.SendOptions{})
+	// Keep the lease for an interrupted send, but record a known API
+	// response even when shutdown races the return from Telegram.
+	if errors.Is(sendErr, context.Canceled) || errors.Is(sendErr, context.DeadlineExceeded) {
+		return sendErr
 	}
 	record, done := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer done()
 	if sendErr != nil {
 		delay, permanent := delivery.RetryDelay(row.Attempts+1, sendErr)
 		if !permanent && row.Attempts+1 < delivery.MaxAttempts {
-			return q.DelayReply(record, db.DelayReplyParams{ID: row.ID, DelaySeconds: int64(delay / time.Second)})
+			return q.DelayReply(record, db.DelayReplyParams{ID: row.ID, Attempts: row.Attempts + 1, DelaySeconds: int64(delay / time.Second)})
 		}
 		slog.WarnContext(ctx, "Telegram command reply rejected or exhausted")
 	}
-	return q.DeleteReply(record, row.ID)
+	return q.DeleteReply(record, db.DeleteReplyParams{ID: row.ID, Attempts: row.Attempts + 1})
 }
 
 func (w *workers) scheduleSends(ctx context.Context, q *db.Queries) error {

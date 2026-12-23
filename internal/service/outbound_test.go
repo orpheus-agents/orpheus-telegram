@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/mymmrac/telego"
 	"github.com/orpheus-agents/orpheus-telegram/internal/config"
@@ -379,6 +380,14 @@ func TestPublicReplySurvivesRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	restarted := &workers{pool: w.pool, bots: w.bots}
+	scheduleCommands(t, ctx, restarted)
+	restarted.group.Wait()
+	if len(tg.entered) > 0 {
+		t.Fatal("sent before the attempt lease expired")
+	}
+	if _, err := w.pool.Exec(ctx, "UPDATE command_replies SET retry_at=now() WHERE id=$1", heads[0].ID); err != nil {
+		t.Fatal(err)
+	}
 	want, err := w.bots[9].executor.Catalog.Text(localize.ID, localize.Data{UserID: 42, ChatID: 42})
 	if err != nil {
 		t.Fatal(err)
@@ -450,5 +459,109 @@ func TestNoRetryAfterWrongCommandDestination(t *testing.T) {
 	w.group.Wait()
 	if heads, err := db.New(w.pool).ReplyHeads(ctx); err != nil || len(heads) != 0 || tg.attempts.Load() != 1 {
 		t.Fatal(heads, err, tg.attempts.Load())
+	}
+}
+
+type shutdownBot struct {
+	*blockedBot
+	stop context.CancelFunc
+	code int
+}
+
+func (b shutdownBot) Send(context.Context, config.Topic, string, telegram.SendOptions) (int64, error) {
+	b.stop()
+	return 0, &telegram.APIError{Code: b.code, RetryAfter: 120 * time.Second}
+}
+
+func TestCommandResultDuringShutdown(t *testing.T) {
+	w, tg, _ := fixture(t)
+	q := db.New(w.pool)
+	ctx := t.Context()
+	for _, code := range []int{403, 429} {
+		stageCommand(t, w, 7, "reply")
+		send, cancel := context.WithCancel(ctx)
+		b := w.bots[9]
+		b.client = shutdownBot{tg, cancel, code}
+		w.bots[9] = b
+		scheduleCommands(t, send, w)
+		w.group.Wait()
+		cancel()
+		rows, err := q.ReplyHeads(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if code == 403 {
+			if len(rows) != 0 {
+				t.Fatal("permanent failure still queued")
+			}
+			continue
+		}
+		var delayed bool
+		if err := w.pool.QueryRow(ctx, "SELECT retry_at > now() + interval '110 seconds' FROM command_replies WHERE attempts=1").Scan(&delayed); err != nil || !delayed {
+			t.Fatal("lost retry_after", err)
+		}
+	}
+}
+
+func TestStaleCommandResult(t *testing.T) {
+	w, _, _ := fixture(t)
+	ctx := t.Context()
+	stageCommand(t, w, 7, "reply")
+	q := db.New(w.pool)
+	heads, err := q.ReplyHeads(ctx)
+	if err != nil || len(heads) != 1 {
+		t.Fatal(heads, err)
+	}
+	id := heads[0].ID
+	if _, err := q.AttemptReply(ctx, db.AttemptReplyParams{ID: id}); err != nil {
+		t.Fatal(err)
+	}
+	second := db.AttemptReplyParams{ID: id, Attempts: 1}
+	if _, err := q.AttemptReply(ctx, second); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatal("overlapping lease", err)
+	}
+	if _, err := w.pool.Exec(ctx, "UPDATE command_replies SET retry_at=now() WHERE id=$1", id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := q.AttemptReply(ctx, second); err != nil {
+		t.Fatal(err)
+	}
+	if err := q.DelayReply(ctx, db.DelayReplyParams{ID: id, Attempts: 1, DelaySeconds: 0}); err != nil {
+		t.Fatal(err)
+	}
+	if err := q.DeleteReply(ctx, db.DeleteReplyParams{ID: id, Attempts: 1}); err != nil {
+		t.Fatal(err)
+	}
+	heads, err = q.ReplyHeads(ctx)
+	if err != nil || len(heads) != 1 || heads[0].Due || heads[0].Attempts != 2 {
+		t.Fatal(heads, err)
+	}
+}
+
+func TestRevokedDelayedCommandDoesNotBlockAnswer(t *testing.T) {
+	w, tg, rows := fixture(t)
+	ctx := t.Context()
+	q := db.New(w.pool)
+	routes, err := config.NewRoutes(9, []config.Workflow{{ID: "ops", DirectMessages: true, AllowedUserIDs: []int64{8}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.bots[9].executor.Routes = routes
+	if _, err := q.QueueReply(ctx, db.QueueReplyParams{BotID: 9, ChatID: 8, SenderID: 8, Workflow: "previous", Body: "old"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.pool.Exec(ctx, "UPDATE command_replies SET retry_at=now()+interval '1 minute'"); err != nil {
+		t.Fatal(err)
+	}
+	if err := delivery.Stage(ctx, q, rows[1], delivery.Source{Kind: "message", ID: uuid.New()}, "answer", false, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.scheduleSends(ctx, q); err != nil {
+		t.Fatal(err)
+	}
+	w.group.Wait()
+	tg.expect(t, "answer")
+	if heads, err := q.ReplyHeads(ctx); err != nil || len(heads) != 0 {
+		t.Fatal(heads, err)
 	}
 }

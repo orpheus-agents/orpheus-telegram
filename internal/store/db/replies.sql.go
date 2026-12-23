@@ -10,9 +10,9 @@ import (
 )
 
 const attemptReply = `-- name: AttemptReply :one
-UPDATE command_replies SET attempts = attempts + 1
+UPDATE command_replies SET attempts = attempts + 1, retry_at = now() + interval '1 minute'
 WHERE id = $1 AND attempts = $2 AND attempts < 3 AND retry_at <= now()
-RETURNING workflow, sender_id, sender_bot, body
+RETURNING body
 `
 
 type AttemptReplyParams struct {
@@ -20,23 +20,11 @@ type AttemptReplyParams struct {
 	Attempts int
 }
 
-type AttemptReplyRow struct {
-	Workflow  string
-	SenderID  int64
-	SenderBot bool
-	Body      string
-}
-
-func (q *Queries) AttemptReply(ctx context.Context, arg AttemptReplyParams) (AttemptReplyRow, error) {
+func (q *Queries) AttemptReply(ctx context.Context, arg AttemptReplyParams) (string, error) {
 	row := q.db.QueryRow(ctx, attemptReply, arg.ID, arg.Attempts)
-	var i AttemptReplyRow
-	err := row.Scan(
-		&i.Workflow,
-		&i.SenderID,
-		&i.SenderBot,
-		&i.Body,
-	)
-	return i, err
+	var body string
+	err := row.Scan(&body)
+	return body, err
 }
 
 const clearReplies = `-- name: ClearReplies :exec
@@ -54,26 +42,32 @@ func (q *Queries) ClearReplies(ctx context.Context, arg ClearRepliesParams) erro
 }
 
 const delayReply = `-- name: DelayReply :exec
-UPDATE command_replies SET retry_at = now() + $2::bigint * interval '1 second'
-WHERE id = $1
+UPDATE command_replies SET retry_at = now() + $3::bigint * interval '1 second'
+WHERE id = $1 AND attempts = $2
 `
 
 type DelayReplyParams struct {
 	ID           int64
+	Attempts     int
 	DelaySeconds int64
 }
 
 func (q *Queries) DelayReply(ctx context.Context, arg DelayReplyParams) error {
-	_, err := q.db.Exec(ctx, delayReply, arg.ID, arg.DelaySeconds)
+	_, err := q.db.Exec(ctx, delayReply, arg.ID, arg.Attempts, arg.DelaySeconds)
 	return err
 }
 
 const deleteReply = `-- name: DeleteReply :exec
-DELETE FROM command_replies WHERE id = $1
+DELETE FROM command_replies WHERE id = $1 AND attempts = $2
 `
 
-func (q *Queries) DeleteReply(ctx context.Context, id int64) error {
-	_, err := q.db.Exec(ctx, deleteReply, id)
+type DeleteReplyParams struct {
+	ID       int64
+	Attempts int
+}
+
+func (q *Queries) DeleteReply(ctx context.Context, arg DeleteReplyParams) error {
+	_, err := q.db.Exec(ctx, deleteReply, arg.ID, arg.Attempts)
 	return err
 }
 
@@ -123,18 +117,21 @@ func (q *Queries) QueueReply(ctx context.Context, arg QueueReplyParams) (int64, 
 
 const replyHeads = `-- name: ReplyHeads :many
 SELECT DISTINCT ON (bot_id, chat_id, topic_id) id, bot_id, chat_id, topic_id,
-       attempts, retry_at <= now() AS due
+       workflow, sender_id, sender_bot, attempts, retry_at <= now() AS due
 FROM command_replies
 ORDER BY bot_id, chat_id, topic_id, id
 `
 
 type ReplyHeadsRow struct {
-	ID       int64
-	BotID    int64
-	ChatID   int64
-	TopicID  int64
-	Attempts int
-	Due      bool
+	ID        int64
+	BotID     int64
+	ChatID    int64
+	TopicID   int64
+	Workflow  string
+	SenderID  int64
+	SenderBot bool
+	Attempts  int
+	Due       bool
 }
 
 // A delayed head blocks subsequent replies to the same address.
@@ -152,6 +149,9 @@ func (q *Queries) ReplyHeads(ctx context.Context) ([]ReplyHeadsRow, error) {
 			&i.BotID,
 			&i.ChatID,
 			&i.TopicID,
+			&i.Workflow,
+			&i.SenderID,
+			&i.SenderBot,
 			&i.Attempts,
 			&i.Due,
 		); err != nil {
