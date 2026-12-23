@@ -42,6 +42,9 @@ func newClient(token, proxy, server string) (*Client, error) {
 	}
 	httpClient := &http.Client{Timeout: requestTimeout, Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	bot, err := telego.NewBot(token, telego.WithAPICaller(checkedCaller{ta.HTTPCaller{Client: httpClient}}), telego.WithAPIServer(server), telego.WithDiscardLogger())
+	if errors.Is(err, telego.ErrInvalidToken) || errors.Is(err, telego.ErrEmptyToken) {
+		return nil, errors.New("invalid Telegram bot token format")
+	}
 	if err != nil {
 		return nil, errors.New("invalid Telegram bot configuration")
 	}

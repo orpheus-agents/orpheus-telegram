@@ -157,8 +157,10 @@ func TestTelegramErrors(t *testing.T) {
 	if _, _, err := c.Poll(ctx, Cursor{}); !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
-	if _, err := NewClient("invalid", ""); err == nil {
-		t.Fatal("invalid token")
+	for _, invalid := range []string{"", "123:short-secret"} {
+		if _, err := NewClient(invalid, ""); err == nil || err.Error() != "invalid Telegram bot token format" {
+			t.Fatal("expected a safe token format diagnostic")
+		}
 	}
 	if _, err := NewClient("invalid", "ftp://secret@proxy"); err == nil || strings.Contains(err.Error(), "secret") {
 		t.Fatal("invalid proxy")
