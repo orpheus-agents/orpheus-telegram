@@ -48,8 +48,12 @@ cursor before requesting updates again.
 
 ## Logs and group migration
 
-Logs are JSON on stderr. Set `LOG_LEVEL=debug` to see skipped messages
-and context-only decisions. Correlate updates, accepted runs and sends
+Logs are JSON on stderr. In a routed group, an explicit mention, name
+or reply to the bot from a human outside the allowlist produces an
+INFO routing decision with `reason=user_not_allowed` and `user_id`.
+The message remains discussion context. It starts no run and gets no reply.
+Set `LOG_LEVEL=debug` to see ordinary discussion and skipped messages.
+Correlate updates, accepted runs and sends
 by workflow, chat, topic, message and dialog IDs. Private chat identifiers
 are pseudonymous and change on restart. Group IDs remain visible.
 

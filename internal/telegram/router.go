@@ -24,6 +24,8 @@ const (
 	UnsupportedVoice
 )
 
+const UserNotAllowed = "user_not_allowed"
+
 type Decision struct {
 	Reason   string
 	Quote    *Quote
@@ -182,6 +184,9 @@ func (r *Router) Decide(m *telego.Message, edited bool) Decision {
 	d.Reason = "discussion"
 	if !allowed {
 		d.Reason = "context_only"
+		if addressed && m.Chat.Type != telego.ChatTypePrivate && d.Sender.ID > 0 && !d.Sender.IsBot {
+			d.Reason = UserNotAllowed
+		}
 	}
 	if allowed && (addressed || t.every) {
 		d.Action, d.Tags = Invoke, content.tags

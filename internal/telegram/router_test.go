@@ -261,3 +261,29 @@ func TestBotRoles(t *testing.T) {
 		}
 	}
 }
+
+func TestDeniedGroupInvocation(t *testing.T) {
+	r := router(t)
+	check := func(m *telego.Message, reason string) {
+		t.Helper()
+		if d := r.Decide(m, false); d.Reason != reason || d.Action != Collect {
+			t.Fatalf("want context with %q, got %+v", reason, d)
+		}
+	}
+	m := message("Орфей, проверь")
+	m.From.ID = 42
+	check(m, UserNotAllowed)
+	m.Text = "discussion"
+	check(m, "context_only")
+	m.ReplyToMessage = &telego.Message{From: &bot}
+	check(m, UserNotAllowed)
+	m.Text = "@other"
+	m.Entities = []telego.MessageEntity{entity("mention", 0, 6)}
+	check(m, "context_only")
+	m.Text = "@OpsBot"
+	m.Entities = []telego.MessageEntity{entity("mention", 0, 7)}
+	m.ReplyToMessage = nil
+	check(m, UserNotAllowed)
+	m.SenderChat = &telego.Chat{ID: -1}
+	check(m, "context_only")
+}
