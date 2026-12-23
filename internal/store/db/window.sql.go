@@ -11,7 +11,7 @@ import (
 )
 
 const inputWindow = `-- name: InputWindow :many
-SELECT dialog_id, seq, part, telegram_message_id, sent_at, author_id, author_name, is_bot, outgoing, body, reply_to, forward_origin, attachments, media_group_id, is_trigger, tags, ready_at, excluded, clarification, reply_context FROM messages WHERE dialog_id=$1 AND seq>$2
+SELECT dialog_id, seq, part, telegram_message_id, sent_at, author_id, author_name, is_bot, outgoing, body, reply_to, forward_origin, attachments, media_group_id, is_trigger, tags, ready_at, excluded, clarification, reply_context, pending_voice, voice_seconds FROM messages WHERE dialog_id=$1 AND seq>$2
  AND seq<=$3 AND NOT outgoing
 ORDER BY seq DESC, part DESC LIMIT 256
 `
@@ -52,6 +52,8 @@ func (q *Queries) InputWindow(ctx context.Context, arg InputWindowParams) ([]Mes
 			&i.Excluded,
 			&i.Clarification,
 			&i.ReplyContext,
+			&i.PendingVoice,
+			&i.VoiceSeconds,
 		); err != nil {
 			return nil, err
 		}
@@ -64,7 +66,9 @@ func (q *Queries) InputWindow(ctx context.Context, arg InputWindowParams) ([]Mes
 }
 
 const triggerPage = `-- name: TriggerPage :many
-SELECT dialog_id, seq, part, telegram_message_id, sent_at, author_id, author_name, is_bot, outgoing, body, reply_to, forward_origin, attachments, media_group_id, is_trigger, tags, ready_at, excluded, clarification, reply_context FROM messages WHERE dialog_id=$1 AND seq>$2
+SELECT m.dialog_id, m.seq, m.part, m.telegram_message_id, m.sent_at, m.author_id, m.author_name, m.is_bot, m.outgoing, m.body, m.reply_to, m.forward_origin, m.attachments, m.media_group_id, m.is_trigger, m.tags, m.ready_at, m.excluded, m.clarification, m.reply_context, m.pending_voice, m.voice_seconds FROM messages m WHERE m.dialog_id=$1 AND m.seq>$2
+ AND seq < COALESCE((SELECT v.seq FROM messages v WHERE v.dialog_id=$1
+    AND v.pending_voice IS NOT NULL ORDER BY v.seq LIMIT 1), 9223372036854775807)
  AND is_trigger AND NOT excluded ORDER BY seq, part LIMIT 256
 `
 
@@ -103,6 +107,8 @@ func (q *Queries) TriggerPage(ctx context.Context, arg TriggerPageParams) ([]Mes
 			&i.Excluded,
 			&i.Clarification,
 			&i.ReplyContext,
+			&i.PendingVoice,
+			&i.VoiceSeconds,
 		); err != nil {
 			return nil, err
 		}

@@ -11,7 +11,7 @@ import (
 )
 
 const history = `-- name: History :many
-SELECT dialog_id, seq, part, telegram_message_id, sent_at, author_id, author_name, is_bot, outgoing, body, reply_to, forward_origin, attachments, media_group_id, is_trigger, tags, ready_at, excluded, clarification, reply_context FROM messages WHERE dialog_id = $1 AND seq <= $2
+SELECT dialog_id, seq, part, telegram_message_id, sent_at, author_id, author_name, is_bot, outgoing, body, reply_to, forward_origin, attachments, media_group_id, is_trigger, tags, ready_at, excluded, clarification, reply_context, pending_voice, voice_seconds FROM messages WHERE dialog_id = $1 AND seq <= $2
 ORDER BY seq DESC, part DESC LIMIT 256
 `
 
@@ -50,6 +50,8 @@ func (q *Queries) History(ctx context.Context, arg HistoryParams) ([]Message, er
 			&i.Excluded,
 			&i.Clarification,
 			&i.ReplyContext,
+			&i.PendingVoice,
+			&i.VoiceSeconds,
 		); err != nil {
 			return nil, err
 		}
@@ -62,10 +64,16 @@ func (q *Queries) History(ctx context.Context, arg HistoryParams) ([]Message, er
 }
 
 const protectedPosition = `-- name: ProtectedPosition :one
-SELECT seq FROM messages WHERE dialog_id = $1
- AND ((seq > $3 AND is_trigger AND NOT excluded)
-      OR ready_at > $2 OR clarification IS NOT NULL)
- ORDER BY seq LIMIT 1
+SELECT seq FROM (
+    (SELECT m.seq FROM messages m WHERE m.dialog_id = $1 AND m.seq > $3
+     AND m.is_trigger AND NOT excluded ORDER BY seq LIMIT 1)
+    UNION ALL
+    (SELECT m.seq FROM messages m WHERE m.dialog_id = $1 AND m.pending_voice IS NOT NULL ORDER BY seq LIMIT 1)
+    UNION ALL
+    (SELECT m.seq FROM messages m WHERE m.dialog_id = $1 AND m.clarification IS NOT NULL ORDER BY seq LIMIT 1)
+    UNION ALL
+    (SELECT m.seq FROM messages m WHERE m.dialog_id = $1 AND m.ready_at > $2 ORDER BY seq LIMIT 1)
+) protected ORDER BY seq LIMIT 1
 `
 
 type ProtectedPositionParams struct {
