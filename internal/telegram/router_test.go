@@ -287,3 +287,31 @@ func TestDeniedGroupInvocation(t *testing.T) {
 	m.SenderChat = &telego.Chat{ID: -1}
 	check(m, "context_only")
 }
+
+func TestDeniedGroupMedia(t *testing.T) {
+	r := router(t)
+	m := message("")
+	m.From.ID = 42
+	m.Voice = &telego.Voice{}
+	m.ReplyToMessage = &telego.Message{From: &bot}
+	if d := r.Decide(m, false); d.Reason != UserNotAllowed || d.Action != Ignore {
+		t.Fatal(d)
+	}
+	m.ReplyToMessage = nil
+	if d := r.Decide(m, false); d.Reason != "voice" || d.Action != Ignore {
+		t.Fatal(d)
+	}
+	m.Voice = nil
+	m.Animation, m.Document = &telego.Animation{}, &telego.Document{}
+	m.Caption = "background"
+	if d := r.Decide(m, false); d.Reason != "unsupported_content" || d.Action != Ignore {
+		t.Fatal(d)
+	}
+	m.Caption, m.CaptionEntities = "@OpsBot check", []telego.MessageEntity{entity("mention", 0, 7)}
+	if d := r.Decide(m, false); d.Reason != UserNotAllowed || d.Action != Collect {
+		t.Fatal(d)
+	}
+	if c := Extract(m, config.Files{}); c.Text != m.Caption || c.File != nil {
+		t.Fatal(c)
+	}
+}

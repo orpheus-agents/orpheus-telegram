@@ -51,7 +51,8 @@ cursor before requesting updates again.
 Logs are JSON on stderr. In a routed group, an explicit mention, name
 or reply to the bot from a human outside the allowlist produces an
 INFO routing decision with `reason=user_not_allowed` and `user_id`.
-The message remains discussion context. It starts no run and gets no reply.
+The request starts no run and gets no reply. Supported messages remain
+discussion context. For unsupported media, only the caption can supply text.
 Set `LOG_LEVEL=debug` to see ordinary discussion and skipped messages.
 Correlate updates, accepted runs and sends
 by workflow, chat, topic, message and dialog IDs. Private chat identifiers
