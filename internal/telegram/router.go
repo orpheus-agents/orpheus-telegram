@@ -27,6 +27,7 @@ const (
 const UserNotAllowed = "user_not_allowed"
 
 type Decision struct {
+	QuoteVoice  bool
 	RecordVoice bool
 	Addressed   bool
 	Reason      string
@@ -233,8 +234,22 @@ func (r *Router) Decide(m *telego.Message, edited bool) Decision {
 	}
 	if d.Action == Collect || d.Action == Invoke {
 		d.Quote = r.quote(m.ReplyToMessage, d.Topic)
+		if t.voice.Enabled() && d.Action == Invoke && addressed && !d.Sender.IsBot && m.Text != "" && m.ForwardOrigin == nil && humanVoice(m.ReplyToMessage, topic) {
+			reply := m.ReplyToMessage
+			d.QuoteVoice, d.Addressed = true, true
+			d.Action, d.Reason = Collect, "voice_quote"
+			d.Quote = &Quote{Author: strings.ReplaceAll(displayName(*reply.From), "\x00", "�"), Sender: reply.From.ID, Media: "voice"}
+		}
 	}
 	return d
+}
+
+func humanVoice(m *telego.Message, topic config.Topic) bool {
+	if m == nil || m.Voice == nil || m.MessageID <= 0 || m.SenderChat != nil || m.From == nil || m.From.ID <= 0 || m.From.IsBot {
+		return false
+	}
+	dest, ok := messageTopic(m)
+	return ok && dest == topic
 }
 
 type content struct {

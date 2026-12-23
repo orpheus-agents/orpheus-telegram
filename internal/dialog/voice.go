@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/orpheus-agents/orpheus-telegram/internal/config"
 	"github.com/orpheus-agents/orpheus-telegram/internal/localize"
 	"github.com/orpheus-agents/orpheus-telegram/internal/store"
@@ -21,6 +22,7 @@ type VoiceWorker struct {
 }
 
 type recording struct {
+	Quoted    bool `json:",omitzero"`
 	FileID    string
 	Seconds   int
 	Size      int64
@@ -36,19 +38,31 @@ func (x *Executor) processVoice(ctx context.Context, s State, m db.Message) (Sta
 	w := x.Policies[s.Workflow].Workflow
 	result := db.FinishVoiceParams{DialogID: s.ID, Seq: m.Seq, PendingVoice: m.PendingVoice, Excluded: true}
 	var notice localize.Key
-	if selected {
+	if selected && (!v.Quoted || allowed) {
 		// Never occupy a database connection or queue up workers behind a slow provider.
 		select {
 		case x.Voice.Slots <- struct{}{}:
 		default:
 			return s, nil
 		}
-		text, err := x.recognize(ctx, v, w)
+		text, err := x.voiceText(ctx, m, v, w)
 		<-x.Voice.Slots
 		if ctx.Err() != nil {
 			return s, ctx.Err()
 		}
-		if err == nil {
+		switch {
+		case err == nil && v.Quoted:
+			var quote telegram.Quote
+			if err := json.Unmarshal(m.ReplyContext, &quote); err != nil {
+				return s, err
+			}
+			quote.Text = text
+			result.ReplyContext, err = json.Marshal(quote)
+			if err != nil {
+				return s, err
+			}
+			result.Body, result.IsTrigger, result.Excluded = m.Body, true, false
+		case err == nil:
 			result.Excluded = false
 			result.VoiceSeconds = v.Seconds
 			result.Body = text
@@ -57,7 +71,7 @@ func (x *Executor) processVoice(ctx context.Context, s State, m db.Message) (Sta
 			}
 			result.ReplyContext = m.ReplyContext
 			result.IsTrigger = allowed && x.Voice.Router.VoiceTrigger(s.Workflow, text, v.Addressed, len(m.ForwardOrigin) > 0)
-		} else if allowed && v.Addressed {
+		case allowed && v.Addressed:
 			notice = localize.VoiceFailed
 			if errors.Is(err, telegram.ErrTooLarge) {
 				notice = localize.VoiceLimit
@@ -78,6 +92,19 @@ func (x *Executor) processVoice(ctx context.Context, s State, m db.Message) (Sta
 		}
 		return store.Prune(ctx, q, current.Dialog, w.InitialContextTokens, time.Now())
 	})
+}
+
+func (x *Executor) voiceText(ctx context.Context, m db.Message, v recording, w config.Workflow) (string, error) {
+	if v.Quoted && m.ReplyTo != nil {
+		text, err := db.New(x.DB).VoiceText(ctx, db.VoiceTextParams{DialogID: m.DialogID, TelegramMessageID: *m.ReplyTo})
+		if err == nil {
+			return text, nil
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return "", err
+		}
+	}
+	return x.recognize(ctx, v, w)
 }
 
 func (x *Executor) recognize(ctx context.Context, v recording, w config.Workflow) (string, error) {
