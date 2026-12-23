@@ -36,6 +36,7 @@ type Key string
 const (
 	VoiceFailed     Key = "voice_failed"
 	VoiceLimit      Key = "voice_limit"
+	Transcript      Key = "transcript"
 	ID              Key = "show_ids"
 	Help            Key = "help"
 	Voice           Key = "voice"
@@ -60,6 +61,8 @@ const (
 // Data contains public display values only. A zero sender or topic is absent.
 type Data struct {
 	UserID, ChatID, TopicID int64
+	Duration                string
+	Part                    int
 	Profile                 string
 	Active                  bool
 	Tokens, Limit           int64
