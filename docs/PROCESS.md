@@ -115,9 +115,11 @@ Connector metrics use the prefix `orpheus_telegram_`.
 
 The `orpheus_telegram_` prefix also applies to these metrics.
 
-- `voice_pending` counts waiting and active recordings.
+- `voice_pending` counts waiting and active recordings. Check
+  `queue_sample_timestamp_seconds` for freshness. Sampling runs every 15 seconds.
 - `transcription_requests_total` counts HTTP attempts including retries.
-- `voice_audio_seconds_total` counts declared audio duration once per
-  transcription job, before the provider responds.
+- `voice_audio_seconds_total` adds the declared duration on the first HTTP
+  attempt per job. It excludes local rejections and retries. The provider
+  may still reject or fail to receive the request.
 - `voice_processing_seconds` measures download and recognition by result.
   The labels contain no message content or Telegram identifiers.

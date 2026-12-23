@@ -4,8 +4,13 @@ import (
 	"context"
 	"encoding/json/v2"
 	"errors"
+	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/orpheus-agents/orpheus-telegram/internal/telemetry"
+	"github.com/orpheus-agents/orpheus-telegram/internal/transcription"
 
 	"github.com/mymmrac/telego"
 	"github.com/orpheus-agents/orpheus-telegram/internal/config"
@@ -48,7 +53,7 @@ func voiceFixture(t *testing.T, mode string) (*Executor, *Inbox, *downloads) {
 	}
 	d := &downloads{}
 	x := &Executor{DB: pool, Routes: routes, Catalog: c, Policies: map[string]Policy{"ops": p}, Telegram: d,
-		Voice: &VoiceWorker{Router: in.Router(), Slots: make(chan struct{}, 1), Transcribe: func(ctx context.Context, b []byte) (string, error) {
+		Voice: &VoiceWorker{Router: in.Router(), Slots: make(chan struct{}, 1), Transcribe: func(ctx context.Context, b []byte, _ func(bool)) (string, error) {
 			if string(b) != "data" {
 				return "", errors.New("bad audio")
 			}
@@ -167,4 +172,41 @@ func TestVoiceBatchCutoff(t *testing.T) {
 			t.Fatal("mixed batch", err)
 		}
 	}
+}
+
+func TestVoiceMetrics(t *testing.T) {
+	x, _, _ := voiceFixture(t, "allowed")
+	metrics := telemetry.New()
+	x.Voice.Metrics = metrics
+	v := recording{FileID: "file", Size: 4, Seconds: 10}
+	w := x.Policies["ops"].Workflow
+	check := func(want ...string) {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		metrics.Handler.ServeHTTP(rec, httptest.NewRequest("GET", "/metrics", nil))
+		for _, s := range want {
+			if !strings.Contains(rec.Body.String(), "orpheus_telegram_"+s+"\n") {
+				t.Fatal("missing", s)
+			}
+		}
+	}
+	x.Voice.Transcribe = new(transcription.Client).Transcribe
+	if _, err := x.recognize(t.Context(), v, w); !errors.Is(err, transcription.ErrFormat) {
+		t.Fatal(err)
+	}
+	check("voice_audio_seconds_total 0", "transcription_requests_total 0", `voice_processing_seconds_count{result="format"} 1`)
+	x.Voice.Transcribe = func(_ context.Context, _ []byte, attempt func(bool)) (string, error) {
+		attempt(true)
+		attempt(false)
+		return "ok", nil
+	}
+	if _, err := x.recognize(t.Context(), v, w); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := x.recognize(ctx, v, w); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	check("voice_audio_seconds_total 10", "transcription_requests_total 2", `voice_processing_seconds_count{result="success"} 1`, `voice_processing_seconds_count{result="cancelled"} 1`)
 }

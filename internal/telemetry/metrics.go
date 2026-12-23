@@ -40,7 +40,7 @@ func New() *Metrics {
 		VoiceTime:     voice,
 		VoicePending:  gauge("voice_pending", "Recordings awaiting completion, including active work."),
 		VoiceRequests: counter("transcription_requests_total", "Transcription HTTP attempts including retries."),
-		VoiceAudio:    counter("voice_audio_seconds_total", "Declared duration of recordings sent for transcription, once per job."),
+		VoiceAudio:    counter("voice_audio_seconds_total", "Declared recording duration at the first HTTP attempt per job."),
 		Handler:       promhttp.HandlerFor(r, promhttp.HandlerOpts{MaxRequestsInFlight: 4}),
 		Poll:          poll,
 		Waiting:       gauge("pending_inputs", "Unprocessed trigger messages."),

@@ -49,7 +49,7 @@ func TestUpload(t *testing.T) {
 			}
 			_, _ = fmt.Fprint(w, `{"text":"Привет!","usage":{}}`)
 		})
-		if s, err := c.Transcribe(t.Context(), []byte(audio)); err != nil || s != "Привет!" {
+		if s, err := c.Transcribe(t.Context(), []byte(audio), nil); err != nil || s != "Привет!" {
 			t.Fatal(err, s)
 		}
 	}
@@ -74,12 +74,12 @@ func TestSafeFailure(t *testing.T) {
 			w.WriteHeader(tc.code)
 			_, _ = io.WriteString(w, tc.body)
 		})
-		if s, err := c.Transcribe(t.Context(), []byte(sample)); !errors.Is(err, tc.want) || s != "" || calls.Load() != 1 {
+		if s, err := c.Transcribe(t.Context(), []byte(sample), nil); !errors.Is(err, tc.want) || s != "" || calls.Load() != 1 {
 			t.Fatal(tc.code, err)
 		}
 	}
 	for _, raw := range []string{"", "OggS", "OggS" + strings.Repeat("\xff", 32), "RIFF", "\xff\xff\xff\xff"} {
-		if _, err := new(Client).Transcribe(t.Context(), []byte(raw)); !errors.Is(err, ErrFormat) {
+		if _, err := new(Client).Transcribe(t.Context(), []byte(raw), func(bool) { t.Fatal("counted invalid audio") }); !errors.Is(err, ErrFormat) {
 			t.Fatal(err)
 		}
 	}
@@ -104,9 +104,15 @@ func TestRetry(t *testing.T) {
 			w.WriteHeader(429)
 		})
 		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-		_, err := c.Transcribe(ctx, []byte(sample))
+		var attempts int32
+		_, err := c.Transcribe(ctx, []byte(sample), func(first bool) {
+			if first != (attempts == 0) {
+				t.Error("wrong first attempt flag")
+			}
+			attempts++
+		})
 		cancel()
-		if !errors.Is(err, tc.want) || calls.Load() != tc.calls {
+		if !errors.Is(err, tc.want) || calls.Load() != tc.calls || attempts != tc.calls {
 			t.Fatal(tc, err, calls.Load())
 		}
 	}
@@ -115,17 +121,17 @@ func TestRetry(t *testing.T) {
 func TestNoReplay(t *testing.T) {
 	var calls atomic.Int32
 	c := fixture(t, func(http.ResponseWriter, *http.Request) { calls.Add(1); panic(http.ErrAbortHandler) })
-	if _, err := c.Transcribe(t.Context(), []byte(sample)); !errors.Is(err, ErrProvider) || calls.Load() != 1 {
+	if _, err := c.Transcribe(t.Context(), []byte(sample), nil); !errors.Is(err, ErrProvider) || calls.Load() != 1 {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if _, err := c.Transcribe(ctx, []byte(sample)); !errors.Is(err, context.Canceled) {
+	if _, err := c.Transcribe(ctx, []byte(sample), func(bool) { t.Fatal("counted cancellation") }); !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
 	ctx, cancel = context.WithDeadline(t.Context(), time.Now())
 	defer cancel()
-	if _, err := c.Transcribe(ctx, []byte(sample)); !errors.Is(err, context.DeadlineExceeded) {
+	if _, err := c.Transcribe(ctx, []byte(sample), nil); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatal(err)
 	}
 }
@@ -181,7 +187,7 @@ func TestHeaderAndDeadline(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	defer time.AfterFunc(3*time.Second, cancel).Stop()
-	if _, err := c.Transcribe(ctx, []byte(sample)); !errors.Is(err, ErrLimited) {
+	if _, err := c.Transcribe(ctx, []byte(sample), nil); !errors.Is(err, ErrLimited) {
 		t.Fatal(err)
 	}
 }

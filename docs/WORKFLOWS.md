@@ -79,7 +79,9 @@ on the first non-deleted item, even if a later caption triggered the run.
 
 ## Voice messages
 
-Choose which native voice messages the connector can send to OpenAI.
+Choose which native voice messages the connector can send for recognition.
+OpenAI is the default provider. If you set `TRANSCRIPTION_BASE_URL`, the
+configured provider receives the audio and API key instead.
 Ordinary audio files still follow the [file settings](FILES.md).
 
 ```yaml
@@ -108,8 +110,8 @@ In `all`, restrict `allowed_user_ids` to limit who can start a run. An
 empty group list lets every human participant invoke the agent.
 
 An authorized text request replying to a voice message in the same topic
-can send another person's recording to OpenAI even if the speaker cannot
-start a run. The full transcript is required for that request.
+can send another person's recording to the provider even if the speaker
+cannot start a run. The full transcript is required for that request.
 
 Typed caption tags can select a profile on the first request. Speech
 cannot execute commands or change profiles.

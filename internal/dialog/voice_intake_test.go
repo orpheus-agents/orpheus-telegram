@@ -39,7 +39,7 @@ func TestVoiceBeforeQuestion(t *testing.T) {
 	}{{"allowed", 7, 1}, {"allowed", 8, 0}, {"all", 8, 1}, {"addressed", 7, 0}} {
 		x, in, d := voiceFixture(t, tc.mode)
 		ctx := t.Context()
-		x.Voice.Transcribe = func(context.Context, []byte) (string, error) { return "Релиз в пятницу", nil }
+		x.Voice.Transcribe = func(context.Context, []byte, func(bool)) (string, error) { return "Релиз в пятницу", nil }
 		m := voiceMessage(1, tc.author)
 		acceptMessage(t, in, m)
 		acceptMessage(t, in, m)
@@ -83,7 +83,7 @@ func TestVoiceControlDuringDownload(t *testing.T) {
 		m := voiceMessage(1, 7)
 		acceptMessage(t, in, m)
 		row := voiceRow(t, x, m)
-		x.Voice.Transcribe = func(context.Context, []byte) (string, error) {
+		x.Voice.Transcribe = func(context.Context, []byte, func(bool)) (string, error) {
 			stop := voiceMessage(2, 7)
 			stop.Voice, stop.Text = nil, cmd
 			stop.Entities = []telego.MessageEntity{{Type: "bot_command", Length: len(cmd)}}
@@ -106,7 +106,7 @@ func TestVoicePrivateFollowup(t *testing.T) {
 	m.Chat = telego.Chat{ID: 7, Type: "private"}
 	m.IsTopicMessage, m.MessageThreadID = true, 9
 	acceptMessage(t, in, m)
-	x.Voice.Transcribe = func(context.Context, []byte) (string, error) { return "/new #fast", nil }
+	x.Voice.Transcribe = func(context.Context, []byte, func(bool)) (string, error) { return "/new #fast", nil }
 	s, err := x.Step(t.Context(), voiceRow(t, x, m).ID)
 	if err != nil {
 		t.Fatal(err)
@@ -169,7 +169,7 @@ func TestVoiceQuote(t *testing.T) {
 		question.Voice, question.Text, question.ReplyToMessage = nil, "Орфей, разберись", orig
 		acceptMessage(t, in, question)
 		text := strings.Repeat("x", 1300) + " /new #fast"
-		x.Voice.Transcribe = func(context.Context, []byte) (string, error) { return text, nil }
+		x.Voice.Transcribe = func(context.Context, []byte, func(bool)) (string, error) { return text, nil }
 		row := voiceRow(t, x, question)
 		if mode == "all" {
 			if _, err := x.Step(ctx, row.ID); err != nil {
@@ -240,7 +240,7 @@ func TestVoiceFailureVisibility(t *testing.T) {
 				m.ReplyToMessage = &telego.Message{MessageID: 40, Chat: m.Chat, From: &telego.User{ID: 99, IsBot: true}}
 			}
 			acceptMessage(t, in, m)
-			x.Voice.Transcribe = func(context.Context, []byte) (string, error) { return "", context.DeadlineExceeded }
+			x.Voice.Transcribe = func(context.Context, []byte, func(bool)) (string, error) { return "", context.DeadlineExceeded }
 			row := voiceRow(t, x, m)
 			if _, err := x.Step(t.Context(), row.ID); err != nil {
 				t.Fatal(err)
@@ -263,7 +263,7 @@ func TestVoiceEditAndIndependentDialog(t *testing.T) {
 	other.Text, other.Voice = "Орфей, привет", nil
 	acceptMessage(t, in, other)
 	ctx := t.Context()
-	x.Voice.Transcribe = func(context.Context, []byte) (string, error) {
+	x.Voice.Transcribe = func(context.Context, []byte, func(bool)) (string, error) {
 		s, err := Load(voiceRow(t, x, other))
 		if err != nil {
 			t.Fatal(err)
@@ -281,7 +281,7 @@ func TestVoiceEditAndIndependentDialog(t *testing.T) {
 	if _, err := x.Step(ctx, id); err != nil {
 		t.Fatal(err)
 	}
-	x.Voice.Transcribe = func(context.Context, []byte) (string, error) { return "latest", nil }
+	x.Voice.Transcribe = func(context.Context, []byte, func(bool)) (string, error) { return "latest", nil }
 	if _, err := x.Step(ctx, id); err != nil {
 		t.Fatal(err)
 	}

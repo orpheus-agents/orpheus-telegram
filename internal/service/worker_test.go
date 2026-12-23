@@ -69,8 +69,9 @@ func (f *fakeBot) Typing(context.Context, config.Topic) error {
 }
 func (f *fakeBot) Send(ctx context.Context, t config.Topic, body string, opts telegram.SendOptions) (int64, error) {
 	if opts.QuoteOffset > 0 {
-		if opts.Silent && opts.ReplyTo != nil && *opts.ReplyTo == 1 && strings.HasSuffix(body, "check logs") {
+		if opts.Silent && opts.ReplyTo != nil && *opts.ReplyTo == 1 && strings.Contains(body, "check logs") {
 			f.transcript <- struct{}{}
+			<-ctx.Done()
 		}
 		return 0, telegram.ErrUnavailable
 	}
@@ -176,18 +177,28 @@ func pollToAnswer(t *testing.T, voice bool) {
 	if voice {
 		tg.voice, tg.transcript = true, make(chan struct{}, 2)
 		x.Telegram = tg
-		x.Voice = &dialog.VoiceWorker{Router: inbox.Router(), Slots: make(chan struct{}, 4), Transcribe: func(ctx context.Context, data []byte) (string, error) {
+		x.Voice = &dialog.VoiceWorker{Router: inbox.Router(), Slots: make(chan struct{}, 4), Transcribe: func(ctx context.Context, data []byte, _ func(bool)) (string, error) {
 			calls.Add(1)
 			if string(data) != "data" {
 				t.Error("wrong audio")
 			}
-			return "check logs", nil
+			return "check logs" + strings.Repeat("x", 4500), nil
 		}}
 	}
 	w := &workers{pool: pool, bots: map[int64]bot{9: {tg, inbox, x}}, wake: make(chan struct{}, 1)}
 	done := make(chan error, 1)
 	go func() { done <- w.run(ctx) }()
 	defer func() { cancel(); <-done }()
+	if voice {
+		select {
+		case <-tg.transcript:
+			if submissions.Load() != 1 {
+				t.Fatal("display before admission")
+			}
+		case <-ctx.Done():
+			t.Fatal("missing transcript")
+		}
+	}
 	for _, want := range []string{"7:false:progress", "7:true:answer"} {
 		select {
 		case <-ctx.Done():
@@ -220,11 +231,6 @@ func pollToAnswer(t *testing.T, voice bool) {
 		t.Fatal("missing reaction")
 	}
 	if voice {
-		select {
-		case <-tg.transcript:
-		case <-ctx.Done():
-			t.Fatal("missing transcript")
-		}
 		if tg.downloads.Load() != 1 || calls.Load() != 1 {
 			t.Fatal("duplicate voice processing")
 		}
@@ -298,7 +304,7 @@ func TestWatchDuringVoiceRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	x.Telegram = recoveryFile{}
-	x.Voice = &dialog.VoiceWorker{Router: router, Slots: make(chan struct{}, 1), Transcribe: func(ctx context.Context, _ []byte) (string, error) {
+	x.Voice = &dialog.VoiceWorker{Router: router, Slots: make(chan struct{}, 1), Transcribe: func(ctx context.Context, _ []byte, _ func(bool)) (string, error) {
 		recognizing <- struct{}{}
 		<-ctx.Done()
 		return "", ctx.Err()

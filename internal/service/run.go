@@ -62,9 +62,6 @@ func prepare(ctx context.Context, p config.Process, catalog *localize.Catalog, p
 			return nil, err
 		}
 	}
-	if speech != nil && metrics != nil {
-		speech.OnRequest = metrics.VoiceRequests.Inc
-	}
 	bots, err := telegram.Connect(ctx, p)
 	if err != nil {
 		slog.ErrorContext(ctx, "Telegram configuration failed", "reason", err.Error())

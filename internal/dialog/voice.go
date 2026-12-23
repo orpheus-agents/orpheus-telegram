@@ -21,7 +21,7 @@ type VoiceWorker struct {
 	Metrics    *telemetry.Metrics
 	Router     *telegram.Router
 	Slots      chan struct{}
-	Transcribe func(context.Context, []byte) (string, error)
+	Transcribe func(context.Context, []byte, func(bool)) (string, error)
 }
 
 type recording struct {
@@ -124,10 +124,14 @@ func (x *Executor) recognize(ctx context.Context, v recording, w config.Workflow
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	if metrics != nil {
-		metrics.VoiceAudio.Add(float64(v.Seconds))
-	}
-	return x.Voice.Transcribe(ctx, audio)
+	return x.Voice.Transcribe(ctx, audio, func(first bool) {
+		if metrics != nil {
+			metrics.VoiceRequests.Inc()
+			if first {
+				metrics.VoiceAudio.Add(float64(v.Seconds))
+			}
+		}
+	})
 }
 
 func voiceResult(err error) string {

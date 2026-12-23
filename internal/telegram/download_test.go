@@ -1,6 +1,7 @@
 package telegram
 
 import (
+	"context"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestBoundedDownload(t *testing.T) {
@@ -115,5 +117,19 @@ func TestDownloadMetadata(t *testing.T) {
 				t.Fatal(err, requests.Load(), gets.Load())
 			}
 		})
+	}
+}
+
+func TestDownloadHTTPTimeout(t *testing.T) {
+	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/getFile") {
+			_, _ = fmt.Fprint(w, `{"ok":true,"result":{"file_id":"file","file_path":"docs/a"}}`)
+			return
+		}
+		<-r.Context().Done()
+	})
+	c.http.Timeout = 200 * time.Millisecond
+	if _, err := c.Download(t.Context(), "file", 0, 10); !errors.Is(err, context.DeadlineExceeded) || t.Context().Err() != nil || strings.Contains(err.Error(), "123:") {
+		t.Fatal(err)
 	}
 }
