@@ -92,7 +92,7 @@ in a private env file and set `WORKFLOWS_DIR=/app/workflows`. Configure
 database and Orpheus hosts that the container can reach.
 
 ```sh
-image=retailcrm/orpheus-telegram:0.2.0
+image=retailcrm/orpheus-telegram:0.2.1
 # After make image, use the local build instead
 # image=orpheus-telegram:local
 docker run --rm --env-file .env "$image" migrate up
