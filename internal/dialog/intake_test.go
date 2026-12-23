@@ -1,6 +1,8 @@
 package dialog
 
 import (
+	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -203,5 +205,45 @@ func TestQuotedBotIdentity(t *testing.T) {
 	v, err := incoming(&telego.Message{MessageID: 2, Text: "question"}, telegram.Decision{Quote: &telegram.Quote{BotID: 55, Text: "earlier"}}, config.Files{})
 	if err != nil || !strings.Contains(string(v.ReplyContext), `"bot_id":55`) {
 		t.Fatal(string(v.ReplyContext), err)
+	}
+}
+
+func TestPageLockTimeout(t *testing.T) {
+	pool := database(t)
+	ctx := t.Context()
+	in, err := NewInbox(pool, telego.User{ID: 99, Username: "OpsBot"}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := db.New(pool)
+	if err := q.EnsureBot(ctx, 99); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, "SELECT bot_id FROM bots WHERE bot_id=99 FOR UPDATE"); err != nil {
+		t.Fatal(err)
+	}
+	page := []telego.Update{{UpdateID: 1}}
+	next := telegram.Cursor{Offset: 2, LastUpdate: time.Now()}
+	short, cancel := context.WithTimeout(ctx, 150*time.Millisecond)
+	defer cancel()
+	if _, err := in.Accept(short, page, next); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatal(err)
+	}
+	if err := tx.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := in.Cursor(ctx); err != nil || got.Offset != 0 {
+		t.Fatal(got, err)
+	}
+	if _, err := in.Accept(ctx, page, next); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := in.Cursor(ctx); err != nil || got.Offset != 2 {
+		t.Fatal(got, err)
 	}
 }

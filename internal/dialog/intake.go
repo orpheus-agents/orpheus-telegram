@@ -48,6 +48,8 @@ func NewInbox(pool *pgxpool.Pool, bot telego.User, workflows []config.Workflow, 
 }
 
 func (in *Inbox) Cursor(ctx context.Context) (telegram.Cursor, error) {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
 	b, err := db.New(in.pool).BotCursor(ctx, in.botID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return telegram.Cursor{}, nil
@@ -67,6 +69,9 @@ func (in *Inbox) Accept(ctx context.Context, page []telego.Update, next telegram
 	if next.LastUpdate.IsZero() || next.Offset != int64(page[len(page)-1].UpdateID)+1 {
 		return nil, errors.New("invalid Telegram page cursor")
 	}
+	// Budget the whole page, including pool acquisition and row locks.
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
 	var replies []Reply
 	stops := map[int64]bool{}
 	moved := map[int64]int64{}
