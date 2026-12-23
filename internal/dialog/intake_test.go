@@ -1,8 +1,10 @@
 package dialog
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"strings"
 	"testing"
 	"time"
@@ -253,5 +255,46 @@ func TestPageLockTimeout(t *testing.T) {
 	}
 	if got, err := in.Cursor(ctx); err != nil || got.Offset != 2 {
 		t.Fatal(got, err)
+	}
+}
+
+func TestDeniedMentionLog(t *testing.T) {
+	pool := database(t)
+	q, _, catalog := queuedPool(t, pool)
+	w := config.Workflow{ID: "ops", AllowedChatIDs: []int64{-2}, AllowedUserIDs: []int64{7}, StartOnMention: true, InitialContextTokens: 1000}
+	in, err := NewInbox(pool, telego.User{ID: 9, Username: "OpsBot"}, []config.Workflow{w}, catalog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&out, nil)))
+	defer slog.SetDefault(old)
+
+	m := telego.Message{MessageID: 10, Chat: telego.Chat{ID: -2, Type: "group"}, From: &telego.User{ID: 8, Username: "secret"}, Text: "@OpsBot private", Entities: []telego.MessageEntity{{Type: "mention", Length: 7}}}
+	ordinary, dm := m, m
+	ordinary.MessageID, ordinary.Text, ordinary.Entities = 11, "discussion", nil
+	dm.Chat = telego.Chat{ID: 8, Type: "private"}
+	page := []telego.Update{{UpdateID: 1, Message: &m}, {UpdateID: 2, Message: &ordinary}, {UpdateID: 3, Message: &dm}}
+	ctx := t.Context()
+	if err := in.Accept(ctx, page, telegram.Cursor{Offset: 4, LastUpdate: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	log := out.String()
+	if strings.Count(log, "\n") != 1 || strings.Contains(log, "secret") || strings.Contains(log, "private") {
+		t.Fatal(log)
+	}
+	for _, field := range []string{`"level":"INFO"`, `"reason":"user_not_allowed"`, `"user_id":8`, `"chat_id":"-2"`, `"message_id":10`, `"workflow":"ops"`} {
+		if !strings.Contains(log, field) {
+			t.Fatal(log)
+		}
+	}
+	row, err := q.LockDialog(ctx, db.LockDialogParams{BotID: 9, ChatID: -2, Workflow: "ops"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, err := q.NewMessages(ctx, db.NewMessagesParams{DialogID: row.ID, Through: row.LastSeq})
+	if err != nil || len(rows) != 2 || rows[0].IsTrigger || rows[1].IsTrigger {
+		t.Fatal(rows, err)
 	}
 }

@@ -55,7 +55,7 @@ func TestAdmission(t *testing.T) {
 			if err := json.Unmarshal(op.Body, &s); err != nil {
 				t.Fatal(err)
 			}
-			if !*s.AllowMultipleRuns || *s.InputFingerprint != key || *s.ExternalKey != input.ExternalKey || *s.Namespace != "telegram" || !slices.Equal(*s.Services, []string{"telegram"}) || (*s.Env)["ORPHEUS_TELEGRAM_REQUEST"] != "{}" {
+			if !*s.AllowMultipleRuns || *s.InputFingerprint != key || *s.ExternalKey != input.ExternalKey || *s.Namespace != "telegram/ops" || !slices.Equal(*s.Services, []string{"telegram"}) || (*s.Env)["ORPHEUS_TELEGRAM_REQUEST"] != "{}" {
 				t.Fatal(string(op.Body))
 			}
 			cfg := s.Configuration
@@ -80,6 +80,9 @@ func TestAdmission(t *testing.T) {
 		var restored Operation
 		if err := json.Unmarshal(persisted, &restored); err != nil {
 			t.Fatal(err)
+		}
+		if phase == "session" && (restored.Namespace == nil || *restored.Namespace != "telegram/ops") {
+			t.Fatal("lost operation namespace")
 		}
 		c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
 			if r.Method != "POST" || r.URL.Path != path || r.Header.Get("Authorization") != "Bearer token" || r.Header.Get("Idempotency-Key") != key {

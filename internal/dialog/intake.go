@@ -146,11 +146,7 @@ func (in *Inbox) Accept(ctx context.Context, page []telego.Update, next telegram
 				continue
 			}
 			d := in.router.Decide(m, edit)
-			level := slog.LevelDebug
-			if d.Action == telegram.Invoke || d.Action == telegram.Command {
-				level = slog.LevelInfo
-			}
-			slog.Log(ctx, level, "Telegram routing decision", "update_id", u.UpdateID, "bot_id", in.botID, "chat_id", telemetry.Chat(m.Chat.ID), "topic_id", d.Topic.TopicID, "message_id", m.MessageID, "workflow", d.Workflow, "reason", d.Reason)
+			in.logDecision(ctx, u.UpdateID, m, d)
 			if d.Action == telegram.Ignore {
 				continue
 			}
@@ -356,4 +352,23 @@ func (in *Inbox) resetGroup(ctx context.Context, q *db.Queries, chatID int64, no
 		}
 	}
 	return nil
+}
+
+func (in *Inbox) logDecision(ctx context.Context, updateID int, m *telego.Message, d telegram.Decision) {
+	level := slog.LevelDebug
+	if d.Action == telegram.Invoke || d.Action == telegram.Command || d.Reason == telegram.UserNotAllowed {
+		level = slog.LevelInfo
+	}
+	if !slog.Default().Enabled(ctx, level) {
+		return
+	}
+	attrs := []slog.Attr{
+		slog.Int("update_id", updateID), slog.Int64("bot_id", in.botID),
+		slog.String("chat_id", telemetry.Chat(m.Chat.ID)), slog.Int64("topic_id", d.Topic.TopicID),
+		slog.Int("message_id", m.MessageID), slog.String("workflow", d.Workflow), slog.String("reason", d.Reason),
+	}
+	if d.Reason == telegram.UserNotAllowed {
+		attrs = append(attrs, slog.Int64("user_id", d.Sender.ID))
+	}
+	slog.LogAttrs(ctx, level, "Telegram routing decision", attrs...)
 }

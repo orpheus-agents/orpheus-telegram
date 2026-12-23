@@ -88,7 +88,7 @@ func TestFindRun(t *testing.T) {
 	} {
 		c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
 			q := r.URL.Query()
-			if r.Method != "GET" || r.URL.Path != "/prefix/api/v1/runs" || q.Get("namespace") != "telegram" || q.Get("external_key") != "test" || q.Get("input_fingerprint") != op.Key.String() {
+			if r.Method != "GET" || r.URL.Path != "/prefix/api/v1/sessions/"+op.SessionID.String()+"/runs" || q.Has("namespace") || q.Has("external_key") || q.Get("input_fingerprint") != op.Key.String() {
 				t.Error(r.URL)
 			}
 			_, _ = io.WriteString(w, tc.body)
@@ -113,5 +113,30 @@ data: {"session_id":"%s","id":"%s","type":"sandbox.updated","data":{"state":"pau
 		if err := c.Watch(t.Context(), sid, "7", func(Event) error { t.Error("applied invalid ID", id); return nil }); err == nil {
 			t.Fatal(id)
 		}
+	}
+}
+
+func TestFindRunInWorkflowNamespace(t *testing.T) {
+	op := Operation{Key: uuid.New(), ExternalKey: "9/ops/-1/0/1", Namespace: new("telegram/ops")}
+	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		if r.URL.Path != "/prefix/api/v1/runs" || q.Get("namespace") != "telegram/ops" || q.Get("external_key") != op.ExternalKey || q.Get("input_fingerprint") != op.Key.String() {
+			t.Error(r.URL)
+		}
+		_, _ = io.WriteString(w, `{"items":[],"next_cursor":null}`)
+	})
+	if r, err := c.FindRun(t.Context(), op); err != nil || r != nil {
+		t.Fatal(r, err)
+	}
+}
+
+func TestFindRunMissingSession(t *testing.T) {
+	op := Operation{Key: uuid.New(), SessionID: uuid.New(), ExternalKey: "test"}
+	c := testClient(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = io.WriteString(w, `{"error":{"code":"session_not_found"}}`)
+	})
+	if r, err := c.FindRun(t.Context(), op); err != nil || r != nil {
+		t.Fatal(r, err)
 	}
 }

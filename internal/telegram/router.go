@@ -24,6 +24,8 @@ const (
 	UnsupportedVoice
 )
 
+const UserNotAllowed = "user_not_allowed"
+
 type Decision struct {
 	Reason   string
 	Quote    *Quote
@@ -159,33 +161,34 @@ func (r *Router) Decide(m *telego.Message, edited bool) Decision {
 		d.Reason = "no_route_or_bot_denied"
 		return d
 	}
-	if m.Animation != nil || m.Sticker != nil || m.VideoNote != nil {
-		d.Reason = "unsupported_content"
-		return d
-	}
 	addressed := m.Chat.Type == telego.ChatTypePrivate || content.mention || content.named || !content.other && replyToBot(m, r.bot.ID)
-	if m.Voice != nil {
+	denied := !allowed && addressed && m.Chat.Type != telego.ChatTypePrivate && d.Sender.ID > 0 && !d.Sender.IsBot
+	switch {
+	case m.Voice != nil:
+		d.Reason = "voice"
 		if !edited && allowed && addressed {
 			d.Reason = "voice_notice"
 			d.Action = UnsupportedVoice
-			return d
 		}
-		d.Reason = "voice"
-		return d
-	}
-	if m.Text == "" && len(m.Photo) == 0 && m.Document == nil && m.Audio == nil && m.Video == nil {
+	case m.Animation != nil || m.Sticker != nil || m.VideoNote != nil:
 		d.Reason = "unsupported_content"
-		return d
+	case m.Text == "" && len(m.Photo) == 0 && m.Document == nil && m.Audio == nil && m.Video == nil:
+		d.Reason = "unsupported_content"
+	case !allowed:
+		d.Action, d.Reason = Collect, "context_only"
+	case addressed || t.every:
+		d.Action, d.Reason, d.Tags = Invoke, "trigger", content.tags
+	default:
+		d.Action, d.Reason = Collect, "discussion"
 	}
-	d.Quote = r.quote(m.ReplyToMessage, d.Topic)
-	d.Action = Collect
-	d.Reason = "discussion"
-	if !allowed {
-		d.Reason = "context_only"
+	if denied {
+		d.Reason = UserNotAllowed
+		if m.Caption != "" {
+			d.Action = Collect
+		}
 	}
-	if allowed && (addressed || t.every) {
-		d.Action, d.Tags = Invoke, content.tags
-		d.Reason = "trigger"
+	if d.Action == Collect || d.Action == Invoke {
+		d.Quote = r.quote(m.ReplyToMessage, d.Topic)
 	}
 	return d
 }

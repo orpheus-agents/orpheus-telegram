@@ -10,12 +10,11 @@ import (
 	api "github.com/orpheus-agents/orpheus/client"
 )
 
-const namespace = "telegram"
-
 // Operation is the durable part of one admission. An absent session ID
 // creates a session. An absent run ID in a known session starts a run.
 type Operation struct {
 	Key              uuid.UUID
+	Namespace        *string
 	ExternalKey      string
 	SessionID, RunID uuid.UUID
 	Body             []byte
@@ -74,8 +73,9 @@ func Prepare(w config.Workflow, in Input, limit int) (Operation, error) {
 		if len(w.Services) > 0 {
 			sandbox.Services = &w.Services
 		}
+		op.Namespace = new("telegram/" + w.ID)
 		req = api.CreateSession{
-			Namespace: new(namespace), ExternalKey: &in.ExternalKey, AllowMultipleRuns: new(true),
+			Namespace: op.Namespace, ExternalKey: &in.ExternalKey, AllowMultipleRuns: new(true),
 			InputFingerprint: &fingerprint, Messages: messages, Services: &services, Env: &env,
 			Configuration: api.ConfigurationInput{
 				Agent:   api.AgentInput{Profile: in.Target.Profile, Instructions: &w.Instructions},
