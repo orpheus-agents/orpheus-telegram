@@ -3,7 +3,21 @@
 Register a direct Orpheus service for the same bot as the connector.
 Set `TELEGRAM_BOT_API_URL` to `https://api.telegram.org` and provide
 `TELEGRAM_BOT_TOKEN` as a secret. Set `TELEGRAM_PROXY_URL` on this service
-if the sandbox needs an HTTP proxy. The sandbox needs Python 3.
+if the sandbox needs a proxy. The connector and the sandbox read separate
+settings. The sandbox needs Python 3. Direct connections and HTTP proxies
+use Python alone.
+
+For `socks5://` or `socks5h://`, install curl in the sandbox's system
+path. Use `socks5h://` to resolve hostnames at the proxy. The hook passes
+the bot and proxy URLs to curl through stdin. It ignores user curl settings
+and proxy bypass variables. If the proxy fails, the hook never retries
+directly.
+
+Check the `before_run` output in Orpheus if a text request fails before
+the agent starts. The hook reports the stage and a sanitized reason. For
+example, `getMe (curl exit 7)` means the connection failed. Check whether
+the sandbox can reach the proxy. For `getMe (HTTP 401)`, check the bot
+token on the service. Never share credentials or full request URLs.
 
 The hook checks the bot ID even on text-only runs. The request manifest
 contains file references and limits. It contains no credentials.
