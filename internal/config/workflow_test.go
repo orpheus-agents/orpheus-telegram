@@ -36,6 +36,15 @@ func TestWorkflowDefaults(t *testing.T) {
 	}
 }
 
+func TestExplicitFileServiceAccess(t *testing.T) {
+	for _, fields := range []string{"services: [telegram]", "services: [other]\nfiles: {service: other}"} {
+		w := workflow(t, fields)
+		if len(w.Services) != 1 || w.Services[0] != w.Files.Service {
+			t.Fatalf("unexpected services: %v, file service: %q", w.Services, w.Files.Service)
+		}
+	}
+}
+
 func TestWorkflowOverrides(t *testing.T) {
 	w := workflow(t, `allowed_chat_ids: [-1001234567890]
 allowed_topics: [{chat_id: -1001234567890, topic_id: 42}]
@@ -68,7 +77,7 @@ func TestInvalidWorkflows(t *testing.T) {
 	for _, fields := range []string{
 		"telegram: {token_env: SECRET}", "unknown: SECRET", "allowed_user_ids:", "allowed_user_ids: [1.5]", "allowed_user_ids: [012]",
 		"allowed_user_ids: [!!int 013]", "allowed_user_ids: [null]", "allowed_chat_ids: [oops]", "allowed_topics: [{chat: -1}]",
-		"env_from: [A,A]", "services: [Wrong]", "services: [telegram]", "services: [other]\nfiles: {service: other}", "max_concurrent_runs: 0", "message_batch_window: -1s",
+		"env_from: [A,A]", "services: [Wrong]", "services: [telegram, telegram]", "files: {service: Wrong}", "max_concurrent_runs: 0", "message_batch_window: -1s",
 		"profile_by_tag: {fast: {profile: 1}}", "trigger_name_regex: true", "trigger_names: ['']", "trigger_name_regex: '['", "trigger_name_regex: 'a*'", "profile_by_tag: {fast: {}}",
 		"profile_by_tag: {Fast: {profile: test}}", "files: {max_batch_bytes: -1}", "files: {unknown: SECRET}",
 		"files: &x {service: custom}\nmerge: *x", "<<: {draining: true}",

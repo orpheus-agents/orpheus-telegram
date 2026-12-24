@@ -24,6 +24,11 @@ type Process struct {
 	MaxRequestBytes int
 }
 
+// LoadWorkflowFiles uses the same directory for offline checks and startup.
+func LoadWorkflowFiles() ([]Workflow, error) {
+	return LoadWorkflows(cmp.Or(os.Getenv("WORKFLOWS_DIR"), "workflows"))
+}
+
 func LoadProcess() (Process, error) {
 	p := Process{
 		Transcription: Transcription{
@@ -49,8 +54,7 @@ func LoadProcess() (Process, error) {
 	if err != nil {
 		return Process{}, err
 	}
-	dir := cmp.Or(os.Getenv("WORKFLOWS_DIR"), "workflows")
-	p.Workflows, err = LoadWorkflows(dir)
+	p.Workflows, err = LoadWorkflowFiles()
 	if err != nil {
 		return Process{}, err
 	}

@@ -11,9 +11,10 @@ destination for retries.
 | Running agent | Send one clarification | External message key |
 
 The UUID supplies the lookup key and the `Idempotency-Key` header.
-Credentials stay outside the operation. Only the hook receives the file
-service through the run's service list. Pass the file manifest without
-secrets, even if the request contains only text.
+Credentials stay outside the operation. The run's service list supplies
+the file service to the hook. The sandbox receives only the services
+[explicitly listed for the agent](WORKFLOWS.md#bot-access).
+Pass the file manifest without secrets, even for text-only requests.
 
 `Submit` makes one POST. A missing or malformed acceptance is an unknown
 outcome. Retry only while the original request is still valid. Cancellation

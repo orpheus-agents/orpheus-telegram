@@ -248,9 +248,6 @@ func (w Workflow) validate() error {
 		return errors.New("voice.max_duration must be positive")
 	}
 	f := w.Files
-	if slices.Contains(w.Services, f.Service) {
-		return errors.New("files.service is reserved for hooks")
-	}
 	if !serviceCode.MatchString(f.Service) || f.MaxFileBytes < 1 || f.MaxImageBytes < 1 || f.MaxBatchBytes < 1 || f.MaxBatchBytes > 100<<20 {
 		return errors.New("invalid file service or limits")
 	}

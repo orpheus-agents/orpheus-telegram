@@ -34,6 +34,10 @@ func main() {
 }
 
 func run(ctx context.Context, args []string) error {
+	if len(args) == 1 && args[0] == "validate-workflows" {
+		_, err := config.LoadWorkflowFiles()
+		return err
+	}
 	if len(args) == 1 && args[0] == "healthcheck" {
 		return healthcheck(ctx)
 	}
@@ -48,7 +52,7 @@ func run(ctx context.Context, args []string) error {
 		return nil
 	}
 	if len(args) > 1 || len(args) == 1 && args[0] != "validate" && args[0] != "serve" {
-		return errors.New("usage: orpheus-telegram [serve | validate | healthcheck | migrate up | migrate down]")
+		return errors.New("usage: orpheus-telegram [serve | validate | validate-workflows | healthcheck | migrate up | migrate down]")
 	}
 	c, err := localize.Load()
 	if err != nil {

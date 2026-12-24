@@ -4,6 +4,8 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -21,6 +23,26 @@ func TestCommand(t *testing.T) {
 	t.Setenv("TELEGRAM_LANGUAGE", "unsupported")
 	if err := run(t.Context(), []string{"validate"}); err == nil || !strings.Contains(err.Error(), "TELEGRAM_LANGUAGE") {
 		t.Fatal(err)
+	}
+}
+
+func TestValidateWorkflows(t *testing.T) {
+	t.Setenv("DATABASE_URL", "")
+	t.Setenv("TELEGRAM_BOT_TOKEN", "")
+	t.Setenv("WORKFLOWS_DIR", "../../workflows")
+	if err := run(t.Context(), []string{"validate-workflows"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := run(t.Context(), []string{"validate-workflows", "extra"}); err == nil {
+		t.Fatal("accepted extra argument")
+	}
+	dir := t.TempDir()
+	t.Setenv("WORKFLOWS_DIR", dir)
+	if err := os.WriteFile(filepath.Join(dir, "bad.md"), []byte("missing front matter"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := run(t.Context(), []string{"validate-workflows"}); err == nil || !strings.Contains(err.Error(), "bad.md") {
+		t.Fatal("expected a workflow file error", err)
 	}
 }
 
