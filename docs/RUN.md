@@ -9,6 +9,12 @@ The connector uses long polling and needs no public HTTP endpoint.
 Disable any webhook on the same bot before starting. Keep the
 [system listener](PROCESS.md#system-endpoints) on a private network.
 
+For an offline check in CI, run
+`WORKFLOWS_DIR=workflows orpheus-telegram validate-workflows`.
+This checks the workflow files and duplicate workflow IDs without secrets,
+a database or network access. Run `validate` with the deployment settings
+to check bot identities, routes and policies as well.
+
 Stop the previous instance, run `migrate up`, then validate and start the
 new version. Migration 6 creates the command reply queue. It is required
 even if migration 5 has already run and no replies are pending.
