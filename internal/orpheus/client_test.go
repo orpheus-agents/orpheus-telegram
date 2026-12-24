@@ -30,8 +30,13 @@ func testClient(t *testing.T, h http.HandlerFunc) *Client {
 }
 
 func TestAdmission(t *testing.T) {
+	t.Run("separate services", func(t *testing.T) { testAdmission(t, []string{"git"}) })
+	t.Run("shared file service", func(t *testing.T) { testAdmission(t, []string{"git", "telegram"}) })
+}
+
+func testAdmission(t *testing.T, services []string) {
 	sid, rid, mid := uuid.New(), uuid.New(), uuid.New()
-	w := config.Workflow{ID: "ops", Services: []string{"git"}, EnvFrom: []string{"CI"}, Instructions: "check", Files: config.Files{Service: "telegram"}, HookTimeoutSeconds: 30, RunTimeoutSeconds: 600, MaxSessionTokens: 1000}
+	w := config.Workflow{ID: "ops", Services: services, EnvFrom: []string{"CI"}, Instructions: "check", Files: config.Files{Service: "telegram"}, HookTimeoutSeconds: 30, RunTimeoutSeconds: 600, MaxSessionTokens: 1000}
 	input := Input{Target: config.TagTarget{Profile: "quick", SandboxTemplate: "linux"}, ExternalKey: "bot/chat/topic/gen", Messages: []string{"context", "request"}, BeforeRun: "prepare", FileManifest: "{}"}
 	path := "/prefix/api/v1/sessions"
 	for _, phase := range []string{"session", "run", "clarification"} {
@@ -135,11 +140,19 @@ func TestHTTPFailures(t *testing.T) {
 	}
 }
 
-func TestHookOnly(t *testing.T) {
-	w := config.Workflow{Services: []string{"telegram"}, Files: config.Files{Service: "telegram"}}
+func TestFileServiceIsHookOnlyByDefault(t *testing.T) {
+	w := config.Workflow{Files: config.Files{Service: "telegram"}}
 	in := Input{Target: config.TagTarget{Profile: "ops", SandboxTemplate: "linux"}, ExternalKey: "key", Messages: []string{"hi"}, BeforeRun: "run", FileManifest: "{}"}
-	if _, err := Prepare(w, in, 1<<20); err == nil {
-		t.Fatal("file service available to agent")
+	op, err := Prepare(w, in, 1<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var s api.CreateSession
+	if err := json.Unmarshal(op.Body, &s); err != nil {
+		t.Fatal(err)
+	}
+	if s.Configuration.Sandbox.Services != nil || s.Services == nil || !slices.Equal(*s.Services, []string{"telegram"}) {
+		t.Fatal(string(op.Body))
 	}
 }
 

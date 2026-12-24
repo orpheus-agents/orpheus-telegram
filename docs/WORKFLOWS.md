@@ -54,6 +54,24 @@ names must also follow their naming rules.
 | `files.service` | `telegram` |
 | `files.max_file_bytes`, `files.max_image_bytes`, `files.max_batch_bytes` | 10, 20 and 100 MiB |
 
+## Bot access
+
+By default, only the [file hook](SANDBOX.md) receives the credentials
+from `files.service`. To let the agent call the Bot API as the same bot,
+include that service code in the workflow's `services` list.
+
+```yaml
+files:
+  service: telegram
+services: [telegram]
+```
+
+This grants the agent the bot token and all its permissions. The agent
+can send messages to other chats where the bot can post. Workflow chat
+allowlists only control incoming requests. Use this option only for
+trusted workflows. Avoid calling `getUpdates` or setting a webhook from
+the agent, as either can interrupt the connector's polling.
+
 ## Session reuse
 
 The session revision includes `revision`, instructions, profiles and tag

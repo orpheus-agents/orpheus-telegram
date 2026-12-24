@@ -3,7 +3,6 @@ package orpheus
 import (
 	"encoding/json/v2"
 	"errors"
-	"slices"
 
 	"github.com/google/uuid"
 	"github.com/orpheus-agents/orpheus-telegram/internal/config"
@@ -33,9 +32,6 @@ type Input struct {
 // Input contains a file manifest without credentials. Orpheus supplies
 // the Telegram service to the hook on every run, even for text-only input.
 func Prepare(w config.Workflow, in Input, limit int) (Operation, error) {
-	if slices.Contains(w.Services, w.Files.Service) {
-		return Operation{}, errors.New("files.service is reserved for hooks")
-	}
 	if in.ExternalKey == "" || len(in.Messages) == 0 || len(in.Messages) > 256 {
 		return Operation{}, errors.New("invalid admission input")
 	}
