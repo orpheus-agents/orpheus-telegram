@@ -89,7 +89,7 @@ and metrics. Bind to a local IP and TCP port, or use `:port` for all interfaces.
 | GET | Result |
 | --- | --- |
 | `/healthz`, `/health` | 200 while the server is running |
-| `/readyz`, `/ready` | 503 during initialization and shutdown, 200 after recovery |
+| `/readyz`, `/ready` | 503 during catalog checks, initialization and shutdown, 200 after recovery |
 | `/metrics` | Prometheus metrics for Go, the process and the connector |
 
 The image runs `orpheus-telegram healthcheck` against local readiness.

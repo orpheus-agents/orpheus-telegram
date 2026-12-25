@@ -13,7 +13,16 @@ For an offline check in CI, run
 `WORKFLOWS_DIR=workflows orpheus-telegram validate-workflows`.
 This checks the workflow files and duplicate workflow IDs without secrets,
 a database or network access. Run `validate` with the deployment settings
-to check bot identities, routes and policies as well.
+to check the Orpheus catalog, bot identities, routes and policies as well.
+
+Before polling any bot, `serve` checks the base profile and template of every
+workflow and all `profile_by_tag` entries. A tag without a template inherits
+`sandbox_template`. The profile, its account and the template must be active.
+The template must support the profile's harness. Invalid pairs are reported
+together and prevent startup. Each pass checks distinct pairs once, with up to
+four concurrent requests and a 30-second deadline. During a temporary outage
+`serve` stays unready and retries after five seconds. The online `validate`
+command makes one pass and exits.
 
 Stop the previous instance, run `migrate up`, then validate and start the
 new version. Migration 6 creates the command reply queue. It is required
@@ -35,7 +44,7 @@ When upgrading from 0.1.0, also review bot allowlists. Add bots that only supply
    connector database. Migrations need `USAGE` and `CREATE` on the schema
    selected by the search path. The database holds private messages,
    including group discussion, so restrict access and protect backups.
-3. In Orpheus v0.24.0 or later, configure a profile, a Linux sandbox
+3. In Orpheus v0.28.0 or later, configure a profile, a Linux sandbox
    template with Python 3 and the [Telegram service](SANDBOX.md). The service
    is required for every run. The hook checks the bot only when the input
    includes files.
