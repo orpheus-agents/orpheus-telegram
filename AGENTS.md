@@ -33,12 +33,12 @@ Read [README.md](README.md).
   local rejection, retries and cancellation when applicable.
 * Pull requests:
   * Request a review from `@OrpheusReview` on every PR.
-  * Merge only after CI passes and all requested reviews are complete.
+  * Merge only after CI passes and `@OrpheusReview` completes its review of the PR.
 * PR reviews:
-  * Wait for the review to finish before pushing changes. A new push resets the review.
+  * Wait for the review to finish before pushing changes. Pushing changes mid-review cancels it and requires a new review request.
   * Evaluate each comment and address constructive feedback. Reply to every comment and resolve each thread.
-  * After addressing feedback, request another review if you have completed fewer than 7 rounds.
-  * Aim for a final review with no findings. Allow up to 7 rounds per PR, including the first review.
+  * After addressing feedback from rounds 1–6, request another review. After round 7, push any final fixes without requesting another review.
+  * Aim for a review with no findings within 7 rounds per PR.
 
 ## Documentation
 
