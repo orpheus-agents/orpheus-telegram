@@ -1,6 +1,7 @@
 package orpheus
 
 import (
+	"compress/gzip"
 	"fmt"
 	"io"
 	"net/http"
@@ -272,5 +273,28 @@ func TestInvalidCatalogPort(t *testing.T) {
 		if _, err := New(endpoint, "key"); err == nil {
 			t.Error(endpoint)
 		}
+	}
+}
+
+func TestCatalogLimitsDecompressedChunkedResponse(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/profiles" {
+			_, _ = io.WriteString(w, `{"items":[{"name":"default","active":true,"account_active":true,"harness":"codex"}],"next_cursor":null,"prev_cursor":null}`)
+			return
+		}
+		w.Header().Set("Content-Encoding", "gzip")
+		w.(http.Flusher).Flush()
+		stream := gzip.NewWriter(w)
+		_, _ = io.WriteString(stream, `{"description":"`+strings.Repeat("x", maxCatalogBytes)+`","items":[],"next_cursor":null,"prev_cursor":null}`)
+		_ = stream.Close()
+	}))
+	t.Cleanup(server.Close)
+	c, err := New(server.URL, "key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	retry, err := c.CheckWorkflows(t.Context(), []config.Workflow{{ID: "test", Profile: "default", SandboxTemplate: "base"}})
+	if retry || err == nil || !strings.Contains(err.Error(), "templates catalog response exceeds 1 MiB") {
+		t.Fatal(retry, err)
 	}
 }

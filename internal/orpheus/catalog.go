@@ -19,11 +19,28 @@ import (
 
 const apiTimeout = 30 * time.Second
 
+// One exact lookup contains at most one record, including at most 65,536
+// instruction characters. Bound the decoded response even for chunked gzip.
+const maxCatalogBytes = 1 << 20
+
+type catalogHTTP struct{ api.HttpRequestDoer }
+
+func (h catalogHTTP) Do(r *http.Request) (*http.Response, error) {
+	response, err := h.HttpRequestDoer.Do(r)
+	if err != nil {
+		return nil, err
+	}
+	response.Body = http.MaxBytesReader(nil, response.Body, maxCatalogBytes)
+	return response, nil
+}
+
 // CheckWorkflows reports every invalid selection. Retry only when all failures
 // are transient. A bad configuration must not wait for a restart indefinitely.
 func (c *Client) CheckWorkflows(ctx context.Context, workflows []config.Workflow) (retry bool, err error) {
 	ctx, cancel := context.WithTimeout(ctx, apiTimeout)
 	defer cancel()
+	client := *c.api
+	client.Client = catalogHTTP{client.Client}
 	type pair struct{ profile, template string }
 	type check struct {
 		pair
@@ -65,7 +82,7 @@ func (c *Client) CheckWorkflows(ctx context.Context, workflows []config.Workflow
 		wg.Go(func() {
 			defer func() { <-slots }()
 			if ctx.Err() == nil {
-				entry.err = c.api.ValidateProfileTemplate(ctx, entry.profile, entry.template)
+				entry.err = client.ValidateProfileTemplate(ctx, entry.profile, entry.template)
 			}
 		})
 	}
@@ -104,6 +121,9 @@ func catalogFailure(err error) (reason string, retry bool) {
 	}
 	if response, ok := errors.AsType[*api.CatalogResponseError](err); ok {
 		status := response.StatusCode
+		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
+			return response.Catalog + " catalog response exceeds 1 MiB", false
+		}
 		if status == http.StatusOK && response.Unwrap() != nil {
 			// HTTP/2 stream resets need not implement net.Error. Retry interrupted
 			// reads, but fail on complete, malformed catalog responses.

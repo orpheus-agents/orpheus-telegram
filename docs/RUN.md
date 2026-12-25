@@ -20,7 +20,8 @@ workflow and all `profile_by_tag` entries. A tag without a template inherits
 `sandbox_template`. The profile, its account and the template must be active.
 The template must support the profile's harness. Invalid pairs are reported
 together and prevent startup. Each pass checks distinct pairs once, with up to
-four concurrent requests and a 30-second deadline. During a temporary outage
+four concurrent requests and a 30-second deadline. Each exact catalog response
+is limited to 1 MiB after decompression. During a temporary outage
 `serve` stays unready and retries after five seconds. The online `validate`
 command makes one pass and exits.
 
