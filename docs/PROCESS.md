@@ -8,6 +8,7 @@ files. The connector needs these settings for every deployment.
 | `DATABASE_URL` | PostgreSQL connection string for the connector's dedicated database |
 | `ORPHEUS_BASE_URL` | Orpheus endpoint. Use HTTPS outside trusted networks |
 | `ORPHEUS_API_KEY` | Bearer token for the Orpheus API |
+| `ORPHEUS_CATALOG_TIMEOUT` | Deadline per workflow catalog pass. Defaults to `30s`, minimum `1s`. Each HTTP request still has a 30-second limit |
 
 Set each bot token in the variable named by its workflow's
 `telegram.token_env`. The connector calls `getMe` once per distinct token,
@@ -89,7 +90,7 @@ and metrics. Bind to a local IP and TCP port, or use `:port` for all interfaces.
 | GET | Result |
 | --- | --- |
 | `/healthz`, `/health` | 200 while the server is running |
-| `/readyz`, `/ready` | 503 during initialization and shutdown, 200 after recovery |
+| `/readyz`, `/ready` | 503 during catalog checks, initialization and shutdown, 200 after recovery |
 | `/metrics` | Prometheus metrics for Go, the process and the connector |
 
 The image runs `orpheus-telegram healthcheck` against local readiness.

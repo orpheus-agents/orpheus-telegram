@@ -11,7 +11,8 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
-	"time"
+	"strconv"
+	"strings"
 
 	"github.com/google/uuid"
 	api "github.com/orpheus-agents/orpheus/client"
@@ -21,10 +22,19 @@ type Client struct{ api, stream *api.Client }
 
 func New(baseURL, token string) (*Client, error) {
 	u, err := url.Parse(baseURL)
-	if err != nil || u.Hostname() == "" || u.Scheme != "https" && u.Scheme != "http" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || token == "" {
+	if err != nil || u.Hostname() == "" || u.Scheme != "https" && u.Scheme != "http" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || strings.HasSuffix(u.Host, ":") {
 		return nil, errors.New("invalid Orpheus endpoint or credential")
 	}
-	transport := &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	if u.Port() != "" {
+		port, err := strconv.ParseUint(u.Port(), 10, 16)
+		if err != nil || port == 0 {
+			return nil, errors.New("invalid ORPHEUS_BASE_URL port")
+		}
+	}
+	if strings.TrimSpace(token) == "" || strings.IndexFunc(token, func(r rune) bool { return r < 0x20 || r == 0x7f }) >= 0 {
+		return nil, errors.New("invalid ORPHEUS_API_KEY for bearer authorization")
+	}
+	transport := &http.Client{Timeout: apiTimeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	client, err := api.NewClient(baseURL, api.WithHTTPClient(transport), api.WithRequestEditorFn(func(_ context.Context, r *http.Request) error {
 		r.Header.Set("Authorization", "Bearer "+token)
 		// The coordinator must recheck the dialog before a replay.

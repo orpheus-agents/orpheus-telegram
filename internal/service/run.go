@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/orpheus-agents/orpheus-telegram/internal/agentbox"
@@ -25,7 +26,11 @@ func Run(ctx context.Context, p config.Process, catalog *localize.Catalog) error
 			return errors.New("invalid database configuration")
 		}
 		defer pool.Close()
-		w, err := prepare(ctx, p, catalog, pool, sys.metrics)
+		core, err := connectOrpheus(ctx, p, true)
+		if err != nil {
+			return err
+		}
+		w, err := prepare(ctx, p, catalog, pool, sys.metrics, core)
 		if err != nil {
 			return err
 		}
@@ -41,15 +46,48 @@ func Validate(ctx context.Context, p config.Process, catalog *localize.Catalog) 
 	if _, err := pgxpool.ParseConfig(p.DatabaseURL); err != nil {
 		return errors.New("invalid database configuration")
 	}
-	_, err := prepare(ctx, p, catalog, nil, nil)
+	core, err := connectOrpheus(ctx, p, false)
+	if err != nil {
+		return err
+	}
+	_, err = prepare(ctx, p, catalog, nil, nil, core)
 	return err
 }
 
-func prepare(ctx context.Context, p config.Process, catalog *localize.Catalog, pool *pgxpool.Pool, metrics *telemetry.Metrics) (*workers, error) {
+// Only serve waits for a temporary outage. The online validate command runs one pass.
+func connectOrpheus(ctx context.Context, p config.Process, wait bool) (*orpheus.Client, error) {
 	core, err := orpheus.New(p.OrpheusURL, p.OrpheusKey)
 	if err != nil {
+		if wait {
+			slog.ErrorContext(ctx, "Orpheus configuration failed", "reason", err.Error())
+		}
 		return nil, err
 	}
+	for {
+		retry, err := core.CheckWorkflows(ctx, p.CatalogTimeout, p.Workflows)
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if err == nil {
+			return core, nil
+		}
+		if !wait {
+			return nil, err
+		}
+		if !retry {
+			slog.ErrorContext(ctx, "Workflow configuration failed", "reason", err.Error())
+			return nil, err
+		}
+		slog.WarnContext(ctx, "Waiting for Orpheus catalogs", "reason", err.Error())
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(5 * time.Second):
+		}
+	}
+}
+
+func prepare(ctx context.Context, p config.Process, catalog *localize.Catalog, pool *pgxpool.Pool, metrics *telemetry.Metrics, core *orpheus.Client) (*workers, error) {
 	box, err := agentbox.Open()
 	if err != nil {
 		return nil, err
