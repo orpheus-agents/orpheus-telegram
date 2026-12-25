@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestLoadProcess(t *testing.T) {
@@ -13,14 +14,27 @@ func TestLoadProcess(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, value := range map[string]string{
-		"DATABASE_URL": "postgres://db/telegram", "ORPHEUS_BASE_URL": "http://orpheus:8000", "ORPHEUS_API_KEY": "private", "TELEGRAM_PROXY_URL": "http://proxy", "MAX_REQUEST_BYTES": "", "WORKFLOWS_DIR": dir, "OPS_TOKEN": "token",
+		"DATABASE_URL": "postgres://db/telegram", "ORPHEUS_BASE_URL": "http://orpheus:8000", "ORPHEUS_API_KEY": "private", "TELEGRAM_PROXY_URL": "http://proxy", "MAX_REQUEST_BYTES": "", "ORPHEUS_CATALOG_TIMEOUT": "", "WORKFLOWS_DIR": dir, "OPS_TOKEN": "token",
 	} {
 		t.Setenv(name, value)
 	}
 	p, err := LoadProcess()
-	if err != nil || p.OrpheusURL != "http://orpheus:8000" || p.ProxyURL != "http://proxy" || p.MaxRequestBytes != 1<<20 || len(p.Workflows) != 1 {
+	if err != nil || p.OrpheusURL != "http://orpheus:8000" || p.ProxyURL != "http://proxy" || p.CatalogTimeout != 30*time.Second || p.MaxRequestBytes != 1<<20 || len(p.Workflows) != 1 {
 		t.Fatal("unexpected configuration", err)
 	}
+	t.Run("catalog deadline", func(t *testing.T) {
+		t.Setenv("ORPHEUS_CATALOG_TIMEOUT", "2m")
+		p, err := LoadProcess()
+		if err != nil || p.CatalogTimeout != 2*time.Minute {
+			t.Fatal(p.CatalogTimeout, err)
+		}
+		for _, v := range []string{"private", "0s", "-1m", "500ms"} {
+			t.Setenv("ORPHEUS_CATALOG_TIMEOUT", v)
+			if _, err := LoadProcess(); err == nil || strings.Contains(err.Error(), "private") {
+				t.Fatal(err)
+			}
+		}
+	})
 	t.Run("explicit limit", func(t *testing.T) {
 		t.Setenv("MAX_REQUEST_BYTES", "16384")
 		p, err := LoadProcess()

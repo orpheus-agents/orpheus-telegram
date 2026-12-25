@@ -8,6 +8,7 @@ files. The connector needs these settings for every deployment.
 | `DATABASE_URL` | PostgreSQL connection string for the connector's dedicated database |
 | `ORPHEUS_BASE_URL` | Orpheus endpoint. Use HTTPS outside trusted networks |
 | `ORPHEUS_API_KEY` | Bearer token for the Orpheus API |
+| `ORPHEUS_CATALOG_TIMEOUT` | Deadline per workflow catalog pass. Defaults to `30s`, minimum `1s`. Each HTTP request still has a 30-second limit |
 
 Set each bot token in the variable named by its workflow's
 `telegram.token_env`. The connector calls `getMe` once per distinct token,

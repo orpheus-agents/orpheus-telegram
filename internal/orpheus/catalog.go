@@ -36,8 +36,8 @@ func (h catalogHTTP) Do(r *http.Request) (*http.Response, error) {
 
 // CheckWorkflows reports every invalid selection. Retry only when all failures
 // are transient. A bad configuration must not wait for a restart indefinitely.
-func (c *Client) CheckWorkflows(ctx context.Context, workflows []config.Workflow) (retry bool, err error) {
-	ctx, cancel := context.WithTimeout(ctx, apiTimeout)
+func (c *Client) CheckWorkflows(ctx context.Context, timeout time.Duration, workflows []config.Workflow) (retry bool, err error) {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	client := *c.api
 	client.Client = catalogHTTP{client.Client}

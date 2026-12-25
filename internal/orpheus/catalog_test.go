@@ -62,26 +62,26 @@ func TestWorkflowCatalog(t *testing.T) {
 	c := catalogClient(t, 200)
 	workflows := []config.Workflow{
 		{ID: "first", Profile: "default", SandboxTemplate: "base", ProfileByTag: map[string]config.TagTarget{
-			"wrong": {Profile: "kimi"}, "explicit": {Profile: "kimi", SandboxTemplate: "both"}, "alias": {Profile: "kimi"}}},
+			"unique": {Profile: "kimi", SandboxTemplate: "custom"}, "wrong": {Profile: "kimi"}, "explicit": {Profile: "kimi", SandboxTemplate: "both"}, "alias": {Profile: "kimi"}}},
 		{ID: "second", Profile: "disabled", SandboxTemplate: "both"},
 		{ID: "good", Profile: "kimi", SandboxTemplate: "both"},
 	}
-	retry, err := c.CheckWorkflows(t.Context(), workflows)
+	retry, err := c.CheckWorkflows(t.Context(), 30*time.Second, workflows)
 	if retry || err == nil {
 		t.Fatal(retry, err)
 	}
-	for _, part := range []string{`workflow "first": profile_by_tag.wrong (inherited from sandbox_template): profile "kimi", template "base": incompatible_harness (profile requires opencode)`, "profile_by_tag.alias", `workflow "second": base: profile "disabled", template "both": account_inactive`} {
+	for _, part := range []string{`workflow "first": profile_by_tag.unique: profile "kimi", template "custom": incompatible_harness`, `workflow "first": profile_by_tag.wrong (inherited from sandbox_template): profile "kimi", template "base": incompatible_harness (profile requires opencode)`, "profile_by_tag.alias", `workflow "second": base: profile "disabled", template "both": account_inactive`} {
 		if !strings.Contains(err.Error(), part) {
 			t.Errorf("missing %s in %v", part, err)
 		}
 	}
-	if strings.Count(err.Error(), "workflow ") != 3 {
+	if strings.Count(err.Error(), "workflow ") != 4 {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct{ profile, template, code string }{
 		{"missing", "both", "profile_not_found"}, {"inactive", "both", "profile_inactive"}, {"default", "missing", "template_not_found"}, {"default", "retired", "template_inactive"},
 	} {
-		retry, err := c.CheckWorkflows(t.Context(), []config.Workflow{{ID: "test", Profile: tc.profile, SandboxTemplate: tc.template}})
+		retry, err := c.CheckWorkflows(t.Context(), 30*time.Second, []config.Workflow{{ID: "test", Profile: tc.profile, SandboxTemplate: tc.template}})
 		if retry || err == nil || !strings.Contains(err.Error(), tc.code) {
 			t.Fatal(tc, err)
 		}
@@ -91,7 +91,7 @@ func TestWorkflowCatalog(t *testing.T) {
 func TestCatalogUnavailability(t *testing.T) {
 	for status, want := range map[int]bool{401: false, 403: false, 422: false, 408: true, 429: true, 503: true} {
 		c := catalogClient(t, status)
-		retry, err := c.CheckWorkflows(t.Context(), []config.Workflow{{ID: "bot", Profile: "default", SandboxTemplate: "base"}})
+		retry, err := c.CheckWorkflows(t.Context(), 30*time.Second, []config.Workflow{{ID: "bot", Profile: "default", SandboxTemplate: "base"}})
 		if retry != want || err == nil || strings.Contains(err.Error(), "private") || !strings.Contains(err.Error(), fmt.Sprint(status)) {
 			t.Fatal(status, retry, err)
 		}
@@ -111,11 +111,11 @@ func TestCatalogConnectionResetAfterHeaders(t *testing.T) {
 	original := c.api.Client
 	c.api.Client = resetCatalogBody{}
 	workflows := []config.Workflow{{ID: "bot", Profile: "default", SandboxTemplate: "base"}}
-	if retry, err := c.CheckWorkflows(t.Context(), workflows); err == nil || !retry {
+	if retry, err := c.CheckWorkflows(t.Context(), 30*time.Second, workflows); err == nil || !retry {
 		t.Fatal("expected retry", err)
 	}
 	c.api.Client = original
-	if retry, err := c.CheckWorkflows(t.Context(), workflows); err != nil || retry {
+	if retry, err := c.CheckWorkflows(t.Context(), 30*time.Second, workflows); err != nil || retry {
 		t.Fatal("expected recovery", err)
 	}
 }
@@ -138,12 +138,12 @@ func TestCatalogHTTP2Reset(t *testing.T) {
 	c.api.Client = server.Client()
 	c.api.Server = server.URL + "/"
 	workflows := []config.Workflow{{ID: "bot", Profile: "default", SandboxTemplate: "base"}}
-	if retry, err := c.CheckWorkflows(t.Context(), workflows); err == nil || !retry || !strings.Contains(err.Error(), "HTTP 200") {
+	if retry, err := c.CheckWorkflows(t.Context(), 30*time.Second, workflows); err == nil || !retry || !strings.Contains(err.Error(), "HTTP 200") {
 		t.Fatal("expected interrupted response", err)
 	}
 	c.api.Server = endpoint
 	c.api.Client = original
-	if retry, err := c.CheckWorkflows(t.Context(), workflows); err != nil || retry {
+	if retry, err := c.CheckWorkflows(t.Context(), 30*time.Second, workflows); err != nil || retry {
 		t.Fatal("expected recovery", err)
 	}
 }
@@ -162,8 +162,8 @@ func TestCatalogPassTimeout(t *testing.T) {
 	c.api.Client = stalled
 	synctest.Test(t, func(t *testing.T) {
 		start := time.Now()
-		retry, err := c.CheckWorkflows(t.Context(), []config.Workflow{{ID: "bot", Profile: "default", SandboxTemplate: "base", ProfileByTag: map[string]config.TagTarget{"extra": {Profile: "kimi"}}}, {ID: "second", Profile: "default", SandboxTemplate: "base"}})
-		if !retry || err == nil || time.Since(start) != 30*time.Second || stalled.calls.Load() != 2 {
+		retry, err := c.CheckWorkflows(t.Context(), 75*time.Second, []config.Workflow{{ID: "bot", Profile: "default", SandboxTemplate: "base", ProfileByTag: map[string]config.TagTarget{"extra": {Profile: "kimi"}}}, {ID: "second", Profile: "default", SandboxTemplate: "base"}})
+		if !retry || err == nil || time.Since(start) != 75*time.Second || stalled.calls.Load() != 2 {
 			t.Fatal(retry, err, time.Since(start), stalled.calls.Load())
 		}
 	})
@@ -179,7 +179,7 @@ func TestMalformedCatalog(t *testing.T) {
 	c := catalogClient(t, 200)
 	for body, wantRetry := range map[catalogBody]bool{`{"items":{}}`: false, `<html>`: false, `{}`: false, `{"items":[`: false, "": false} {
 		c.api.Client = body
-		retry, err := c.CheckWorkflows(t.Context(), []config.Workflow{{ID: "bot", Profile: "default", SandboxTemplate: "base"}})
+		retry, err := c.CheckWorkflows(t.Context(), 30*time.Second, []config.Workflow{{ID: "bot", Profile: "default", SandboxTemplate: "base"}})
 		if err == nil || retry != wantRetry {
 			t.Error(body, err, retry)
 		}
@@ -202,7 +202,7 @@ func TestCatalogReusesPairsOnlyWithinOnePass(t *testing.T) {
 	c.api.Client = counter
 	workflows := []config.Workflow{{ID: "first", Profile: "default", SandboxTemplate: "base", ProfileByTag: map[string]config.TagTarget{"alias": {Profile: "default"}, "explicit": {Profile: "default", SandboxTemplate: "base"}}}, {ID: "second", Profile: "default", SandboxTemplate: "base"}}
 	for pass := 1; pass <= 2; pass++ {
-		if _, err := c.CheckWorkflows(t.Context(), workflows); err != nil || counter.calls != pass*2 {
+		if _, err := c.CheckWorkflows(t.Context(), 30*time.Second, workflows); err != nil || counter.calls != pass*2 {
 			t.Fatal(err, counter.calls)
 		}
 	}
@@ -213,7 +213,7 @@ func TestCatalogUntrustedCertificate(t *testing.T) {
 	t.Cleanup(server.Close)
 	c := catalogClient(t, 200)
 	c.api.Server = server.URL + "/"
-	retry, err := c.CheckWorkflows(t.Context(), []config.Workflow{{ID: "test", Profile: "default", SandboxTemplate: "base"}})
+	retry, err := c.CheckWorkflows(t.Context(), 30*time.Second, []config.Workflow{{ID: "test", Profile: "default", SandboxTemplate: "base"}})
 	if retry || err == nil || !strings.Contains(err.Error(), "TLS certificate verification failed") || strings.Contains(err.Error(), server.URL) {
 		t.Fatal(retry, err)
 	}
@@ -240,7 +240,7 @@ func TestCatalogBoundedParallelism(t *testing.T) {
 	}
 	synctest.Test(t, func(t *testing.T) {
 		start := time.Now()
-		if _, err := c.CheckWorkflows(t.Context(), workflows); err != nil {
+		if _, err := c.CheckWorkflows(t.Context(), 30*time.Second, workflows); err != nil {
 			t.Fatal(err)
 		}
 		// Four pairs in the first batch and one in the second, each with two lookups.
@@ -253,7 +253,7 @@ func TestCatalogBoundedParallelism(t *testing.T) {
 func TestCatalogSchemeMismatch(t *testing.T) {
 	c := catalogClient(t, 200)
 	c.api.Server = strings.Replace(c.api.Server, "http://", "https://", 1)
-	retry, err := c.CheckWorkflows(t.Context(), []config.Workflow{{ID: "test", Profile: "default", SandboxTemplate: "base"}})
+	retry, err := c.CheckWorkflows(t.Context(), 30*time.Second, []config.Workflow{{ID: "test", Profile: "default", SandboxTemplate: "base"}})
 	if retry || err == nil || !strings.Contains(err.Error(), "URL scheme") || strings.Contains(err.Error(), c.api.Server) {
 		t.Fatal(retry, err)
 	}
@@ -293,7 +293,7 @@ func TestCatalogLimitsDecompressedChunkedResponse(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	retry, err := c.CheckWorkflows(t.Context(), []config.Workflow{{ID: "test", Profile: "default", SandboxTemplate: "base"}})
+	retry, err := c.CheckWorkflows(t.Context(), 30*time.Second, []config.Workflow{{ID: "test", Profile: "default", SandboxTemplate: "base"}})
 	if retry || err == nil || !strings.Contains(err.Error(), "templates catalog response exceeds 1 MiB") {
 		t.Fatal(retry, err)
 	}

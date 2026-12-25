@@ -64,7 +64,7 @@ func connectOrpheus(ctx context.Context, p config.Process, wait bool) (*orpheus.
 		return nil, err
 	}
 	for {
-		retry, err := core.CheckWorkflows(ctx, p.Workflows)
+		retry, err := core.CheckWorkflows(ctx, p.CatalogTimeout, p.Workflows)
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}

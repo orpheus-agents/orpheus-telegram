@@ -7,6 +7,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 )
 
 type Transcription struct {
@@ -19,6 +20,7 @@ type Process struct {
 	DatabaseURL     string
 	OrpheusURL      string
 	OrpheusKey      string
+	CatalogTimeout  time.Duration
 	ProxyURL        string
 	Workflows       []Workflow
 	MaxRequestBytes int
@@ -50,6 +52,10 @@ func LoadProcess() (Process, error) {
 		return Process{}, errors.New("MAX_REQUEST_BYTES must be between 16384 and 1048576")
 	}
 	p.MaxRequestBytes = n
+	p.CatalogTimeout, err = time.ParseDuration(cmp.Or(os.Getenv("ORPHEUS_CATALOG_TIMEOUT"), "30s"))
+	if err != nil || p.CatalogTimeout < time.Second {
+		return Process{}, errors.New("ORPHEUS_CATALOG_TIMEOUT must be a duration of at least one second")
+	}
 	p.Listen, err = ListenAddress()
 	if err != nil {
 		return Process{}, err

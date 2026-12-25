@@ -20,7 +20,7 @@ func TestCatalogWaitAndValidate(t *testing.T) {
 		http.Error(w, "private details", http.StatusServiceUnavailable)
 	}))
 	defer server.Close()
-	p := config.Process{OrpheusURL: server.URL, OrpheusKey: "key", Workflows: []config.Workflow{{ID: "one", Profile: "default", SandboxTemplate: "linux"}}}
+	p := config.Process{OrpheusURL: server.URL, OrpheusKey: "key", CatalogTimeout: 30 * time.Second, Workflows: []config.Workflow{{ID: "one", Profile: "default", SandboxTemplate: "linux"}}}
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 	defer cancel()
 	if _, err := connectOrpheus(ctx, p, false); err == nil || !strings.Contains(err.Error(), "HTTP 503") || strings.Contains(err.Error(), "private") || calls.Load() != 1 {
